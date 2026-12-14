@@ -65,7 +65,7 @@ Mocks can verify individual components. Only a joint run counts for these integr
 | --- | --- | --- | --- | --- |
 | D0 | Build an offline audio test | A local command replays synthetic audio in order and exits cleanly without keys. | DONE | 2026-12-14 · Mock PCM replay exited cleanly. 4/4 offline tests, Ruff lint and format, strict mypy and Bandit passed. No live providers tested. |
 | D1 | Connect the LiveKit worker | Receive microphone frames and return a test tone. Release the room on disconnect. | DONE | 2026-12-14 · Local LiveKit passed twice. D1/R1 passed with Chrome synthetic mic, 1 kHz response and empty room after Stop. Warm worker resolved first timeout. 4 offline tests, Ruff, strict mypy, Bandit and pip check passed. |
-| D2 | Detect speech and transcribe | Silero detects turns. The Deepgram STT adapter emits partial and final text in order. | TODO | — |
+| D2 | Detect speech and transcribe | Silero detects turns. The Deepgram STT adapter emits partial and final text in order. | DONE | 2026-12-14 · Real Silero and LiveKit track, synthetic speech and mock Deepgram WebSocket. 4 streaming and 4 replay checks, Ruff, strict mypy, pip check and Bandit passed. Paid recognition untested. Browser transcripts pending R2. |
 | D3 | Generate a reply | Gemini Flash streams a reply and understands a follow-up in the same session. | TODO | — |
 | D4 | Speak the reply | Deepgram TTS streams playable audio for two consecutive turns. | TODO | — |
 | D5 | Handle interruptions | A new question stops playback. Stale audio never resumes. Silence ends the session cleanly. | TODO | — |

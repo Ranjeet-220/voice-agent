@@ -2,3 +2,6 @@ livekit==1.2.1
 livekit-agents==1.9.2
 livekit-api==2.0.1
 livekit-protocol==2.0.1
+livekit-plugins-silero==1.9.2
+livekit-plugins-deepgram==1.9.2
+aiohttp==3.14.5

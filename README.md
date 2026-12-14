@@ -88,6 +88,22 @@ python -m unittest discover -s services/voice-engine -v
 
 The test sends a tone, silence and a second tone to an in-memory receiver in 20 ms frames. It runs without network access, credentials, a microphone or speakers. Expect four tests and an `OK` result.
 
+## Offline speech and transcription check
+
+From the repository root in Windows PowerShell with a local English speech voice and Python 3.11, run the following. Skip environment creation if the root environment already exists.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r services/voice-engine/requirements.txt
+.\services\voice-engine\check_transcription.ps1
+```
+
+Expect four passing checks. Windows synthesizes speech in memory. The real [Silero detector](https://docs.livekit.io/agents/logic/turns/vad/) identifies turns, and LiveKit's [Deepgram plugin](https://docs.livekit.io/agents/models/stt/deepgram/) sends speech to a local WebSocket test server. It returns scripted partial and final results. The checks cover silence, two turns, a LiveKit audio track and cancellation. They need no microphone, running LiveKit server or provider account.
+
+The adapter in `services/voice-engine/transcription.py` accepts a microphone track or 16 kHz mono PCM frames. Its callback receives a turn number, text and a final flag. Replace partial text until a segment is final, then retain that segment. A [final segment](https://developers.deepgram.com/docs/understand-endpointing-interim-results) can arrive before Silero ends the turn.
+
+The browser still runs the local tone test. The English Nova-3 configuration is unverified against the paid service. Review [Deepgram pricing](https://deepgram.com/pricing) and get approval before a live test. Keep credentials server-side and never log transcripts or audio.
+
 ## Local LiveKit check
 
 Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.
