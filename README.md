@@ -4,6 +4,43 @@ We’re building an AI receptionist you can talk to in a browser. The first demo
 
 **Start here:** [AGENTS.md](AGENTS.md) contains the team rules, task list and progress. Open this repository in Codex and say **“Start my next task.”** If Codex asks who you are, reply with Dhananjay or Ranjeet.
 
+## Browser microphone and test tone
+
+Use PowerShell, Python 3.11, Node.js 24, Chrome and [LiveKit Server](https://docs.livekit.io/transport/self-hosting/local/) 1.14.0. Run this local demo in place of the standalone API below. Use a fresh shell at the repository root with ports 7880 and 8000 free. Choose a random 32-character or longer ASCII access code in your password manager. Use it only for this demo.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r services/api/requirements.txt -r services/voice-engine/requirements.txt
+$env:DEMO_ACCESS_CODE = Read-Host "Local demo access code" -MaskInput
+$env:LIVEKIT_API_KEY = "locald1"
+$env:LIVEKIT_API_SECRET = [guid]::NewGuid().ToString("N")
+$env:LIVEKIT_KEYS = "locald1: " + $env:LIVEKIT_API_SECRET
+$binary = if (Test-Path .\.venv\server\livekit-server.exe) { ".\.venv\server\livekit-server.exe" } else { "livekit-server" }
+$server = Start-Process $binary -ArgumentList '--bind 127.0.0.1 --node-ip 127.0.0.1' -WindowStyle Hidden -PassThru
+try {
+    Start-Sleep -Seconds 1
+    if ($server.HasExited) { throw "Local LiveKit failed to start" }
+    .\.venv\Scripts\python.exe services/voice-engine/local_demo.py
+} finally {
+    if (!$server.HasExited) { Stop-Process -InputObject $server }
+    Remove-Item Env:LIVEKIT_KEYS, Env:LIVEKIT_API_SECRET, Env:LIVEKIT_API_KEY, Env:DEMO_ACCESS_CODE
+}
+```
+
+Use PowerShell 7.1 or newer for masked input. Wait for the worker and API to start. In a second terminal follow **Local web page** below. Enter the same code in the page, lower your speaker volume, select **Start** and grant microphone access. The worker plays a one-second tone after receiving microphone frames. Select **Stop** to end capture and playback. The browser also stops the test after 25 seconds. Use Ctrl+C in both terminals to shut down.
+
+This loopback demo has one workspace. Its access code authorizes a fresh room with a 60-second join token and microphone-only publishing. The signing secret stays on the server. Keep the service local. A shared or deployed version needs user sign-in and organization membership checks.
+
+For a synthetic microphone test, stop the web dev server, leave the demo running and run these commands from `apps/web` in the second terminal. Chrome uses fake audio devices. The test checks invalid credentials, the returned frequency and microphone release.
+
+```powershell
+npm.cmd run build
+$env:DEMO_ACCESS_CODE = Read-Host "Local demo access code" -MaskInput
+try { npm.cmd test } finally { Remove-Item Env:DEMO_ACCESS_CODE }
+```
+
+After API contract changes, run `npm.cmd run generate` from `apps/web` with FastAPI running to refresh the OpenAPI types in `packages/api-client`.
+
 ## Local API
 
 In PowerShell from the repository root, use Python 3.11 to create a dedicated environment.

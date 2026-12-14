@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import AudioCheck from "./audio-check";
 
 type Status = "checking" | "online" | "offline";
 const copy = {
@@ -81,10 +82,7 @@ export default function Page() {
 					<h1>{copy[status][0]}</h1>
 					<p>{copy[status][1]}</p>
 				</div>
-				<div className="endpoint">
-					<span>FastAPI</span>
-					<code>127.0.0.1:8000/health</code>
-				</div>
+				<AudioCheck online={status === "online"} />
 				<footer>
 					<small>{last ? `Last checked ${last}` : "Checking now…"}</small>
 					<button

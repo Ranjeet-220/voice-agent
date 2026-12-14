@@ -87,7 +87,7 @@ def create_server(url: str, key: str, secret: str) -> agents.AgentServer:
         api_secret=secret,
         host="127.0.0.1",
         port=0,
-        num_idle_processes=0,
+        num_idle_processes=1,
     )
     server.rtc_session(agent_name=AGENT_NAME)(entrypoint)
     return server
