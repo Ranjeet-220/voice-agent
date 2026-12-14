@@ -64,7 +64,7 @@ Fresh start on 14 December 2026. Each row shows the current state. A stage is co
 
 | ID | Task | Acceptance check | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| R0 | Start the web page and API | Document a clean local startup. Show API status and a useful offline message. | TODO | — |
+| R0 | Start the web page and API | Document a clean local startup. Show API status and a useful offline message. | IN_PROGRESS | 2026-12-14 · Dhananjay covering R0. Checking local API and browser connectivity. |
 | R1 | Connect browser audio | Authorize a short-lived room grant on the server. Start and Stop control the mic and test audio. | TODO | — |
 | R2 | Show live transcripts | Partial words update in place. Final text appears once. Handle denied mic access. | TODO | — |
 | R3 | Configure an assistant | Save a greeting and instructions in the authorized workspace. Show streamed replies. | TODO | — |
