@@ -65,7 +65,7 @@ Mocks can verify individual components. Only a joint run counts for these integr
 | --- | --- | --- | --- | --- |
 | D0 | Build an offline audio test | A local command replays synthetic audio in order and exits cleanly without keys. | DONE | 2026-12-14 · Mock PCM replay exited cleanly. 4/4 offline tests, Ruff lint and format, strict mypy and Bandit passed. No live providers tested. |
 | D1 | Connect the LiveKit worker | Receive microphone frames and return a test tone. Release the room on disconnect. | DONE | 2026-12-14 · Local LiveKit passed twice. D1/R1 passed with Chrome synthetic mic, 1 kHz response and empty room after Stop. Warm worker resolved first timeout. 4 offline tests, Ruff, strict mypy, Bandit and pip check passed. |
-| D2 | Detect speech and transcribe | Silero detects turns. The Deepgram STT adapter emits partial and final text in order. | DONE | 2026-12-14 · Real Silero and LiveKit track, synthetic speech and mock Deepgram WebSocket. 4 streaming and 4 replay checks, Ruff, strict mypy, pip check and Bandit passed. Paid recognition untested. Browser transcripts pending R2. |
+| D2 | Detect speech and transcribe | Silero detects turns. The Deepgram STT adapter emits partial and final text in order. | DONE | 2026-12-14 · Real Silero and LiveKit track, synthetic speech and mock Deepgram WebSocket. 4 streaming and 4 replay checks, Ruff, strict mypy, pip check and Bandit passed. Browser demo verified in R2. Paid recognition untested. |
 | D3 | Generate a reply | Gemini Flash streams a reply and understands a follow-up in the same session. | TODO | — |
 | D4 | Speak the reply | Deepgram TTS streams playable audio for two consecutive turns. | TODO | — |
 | D5 | Handle interruptions | A new question stops playback. Stale audio never resumes. Silence ends the session cleanly. | TODO | — |
@@ -78,7 +78,7 @@ Mocks can verify individual components. Only a joint run counts for these integr
 | --- | --- | --- | --- | --- |
 | R0 | Start the web page and API | Document a clean local startup. Show API status and a useful offline message. | DONE | 2026-12-14 · Dhananjay covered R0. Local FastAPI 2/2 and Chrome 4/4 passed at 390 and 1280 px, including API stopped and simulated retry. Build, lint, strict types, Bandit, pip check and npm audit passed. |
 | R1 | Connect browser audio | Authorize a short-lived room grant on the server. Start and Stop control the mic and test audio. | DONE | 2026-12-14 · Dhananjay covered R1. D1/R1 passed on local LiveKit with synthetic Chrome audio. 5 API tests, 3 online and 2 offline browser checks, build, lint, strict types, Bandit and npm audit passed. Physical devices untested. |
-| R2 | Show live transcripts | Partial words update in place. Final text appears once. Handle denied mic access. | TODO | — |
+| R2 | Show live transcripts | Partial words update in place. Final text appears once. Handle denied mic access. | DONE | 2026-12-14 · Dhananjay covered R2. Local scripted transcripts, denied access and cleanup passed in Chrome. 6 web and 8 voice checks, build, lint, types and Bandit passed after fixing worker startup, availability and a test timeout. Silero occasionally lagged in offline replay. |
 | R3 | Configure an assistant | Save a greeting and instructions in the authorized workspace. Show streamed replies. | TODO | — |
 | R4 | Play replies | Play incoming audio once and show listening and speaking states. | TODO | — |
 | R5 | Reset and reconnect | Stop old playback on interruption. Reset clears the conversation and releases the mic. | TODO | — |

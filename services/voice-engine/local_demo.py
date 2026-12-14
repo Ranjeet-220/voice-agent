@@ -15,6 +15,7 @@ async def main(server: uvicorn.Server) -> None:
         "ws://127.0.0.1:7880",
         os.environ["LIVEKIT_API_KEY"],
         os.environ["LIVEKIT_API_SECRET"],
+        captions=True,
     )
     ready = asyncio.Event()
     worker.on("worker_registered", lambda *_: ready.set())

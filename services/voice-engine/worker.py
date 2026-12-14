@@ -5,6 +5,7 @@ import math
 import struct
 from contextlib import aclosing
 
+from captions import publish_captions
 from livekit import agents, rtc
 
 AGENT_NAME = "local-tone"
@@ -41,7 +42,7 @@ async def respond(room: rtc.Room, microphone: asyncio.Future[rtc.Track]) -> None
                 await room.local_participant.unpublish_track(publication.sid)
 
 
-async def entrypoint(ctx: agents.JobContext) -> None:
+async def entrypoint(ctx: agents.JobContext, *, captions: bool = False) -> None:
     room = ctx.room
     left = asyncio.Event()
     microphone: asyncio.Future[rtc.Track] = asyncio.get_running_loop().create_future()
@@ -73,14 +74,26 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         async with asyncio.timeout(30):
             async with asyncio.TaskGroup() as tasks:
                 response = tasks.create_task(respond(room, microphone))
+                if captions:
+                    delivery = tasks.create_task(
+                        publish_captions(room, ctx.job.metadata, microphone)
+                    )
                 await left.wait()
                 response.cancel()
+                if captions:
+                    delivery.cancel()
     finally:
         # LiveKit disconnects the job room as part of shutdown.
         ctx.shutdown()
 
 
-def create_server(url: str, key: str, secret: str) -> agents.AgentServer:
+async def demo_entrypoint(ctx: agents.JobContext) -> None:
+    await entrypoint(ctx, captions=True)
+
+
+def create_server(
+    url: str, key: str, secret: str, *, captions: bool = False
+) -> agents.AgentServer:
     server = agents.AgentServer(
         ws_url=url,
         api_key=key,
@@ -88,6 +101,11 @@ def create_server(url: str, key: str, secret: str) -> agents.AgentServer:
         host="127.0.0.1",
         port=0,
         num_idle_processes=1,
+        # Windows CPU spikes during local browser builds need not block a second room.
+        load_fnc=lambda worker: min(1.0, len(worker.active_jobs) / 3),
+        load_threshold=1.0,
     )
-    server.rtc_session(agent_name=AGENT_NAME)(entrypoint)
+    server.rtc_session(agent_name=AGENT_NAME)(
+        demo_entrypoint if captions else entrypoint
+    )
     return server

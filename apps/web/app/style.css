@@ -30,7 +30,7 @@ header {
 	letter-spacing: -0.7px;
 	margin-bottom: 28px;
 }
-section {
+main > section {
 	--ink: #16754f;
 	--wave: #21a675;
 	--wash: #eefaf3;
@@ -162,4 +162,26 @@ button:focus-visible {
 .audio-check p {
 	font-size: 14px;
 	font-weight: 400;
+}
+.transcript {
+	display: grid;
+	gap: 6px;
+	padding: 16px;
+	background: #eef8f2;
+	border-radius: 12px;
+	overflow-wrap: anywhere;
+}
+.transcript small {
+	font-weight: 400;
+}
+.transcript p {
+	font-size: 16px;
+	margin-top: 6px;
+}
+.transcript [data-final="false"] {
+	font-style: italic;
+}
+.transcript [data-final="true"] {
+	color: #153e32;
+	font-weight: 600;
 }

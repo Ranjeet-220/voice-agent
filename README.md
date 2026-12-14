@@ -4,7 +4,7 @@ We’re building an AI receptionist you can talk to in a browser. The first demo
 
 **Start here:** [AGENTS.md](AGENTS.md) contains the team rules, task list and progress. Open this repository in Codex and say **“Start my next task.”** If Codex asks who you are, reply with Dhananjay or Ranjeet.
 
-## Browser microphone and test tone
+## Browser microphone, test tone and demo transcript
 
 Use PowerShell, Python 3.11, Node.js 24, Chrome and [LiveKit Server](https://docs.livekit.io/transport/self-hosting/local/) 1.14.0. Run this local demo in place of the standalone API below. Use a fresh shell at the repository root with ports 7880 and 8000 free. Choose a random 32-character or longer ASCII access code in your password manager. Use it only for this demo.
 
@@ -27,11 +27,13 @@ try {
 }
 ```
 
-Use PowerShell 7.1 or newer for masked input. Wait for the worker and API to start. In a second terminal follow **Local web page** below. Enter the same code in the page, lower your speaker volume, select **Start** and grant microphone access. The worker plays a one-second tone after receiving microphone frames. Select **Stop** to end capture and playback. The browser also stops the test after 25 seconds. Use Ctrl+C in both terminals to shut down.
+Use PowerShell 7.1 or newer for masked input. Wait for the worker and API to start. In a second terminal follow **Local web page** below. Enter the same code in the page, lower your speaker volume, select **Start** and grant microphone access. If blocked, allow microphone access for this site in browser settings and select **Start** again.
+
+After the one-second tone, speak for a few seconds and pause. Silero detects speech locally. A loopback test server supplies scripted text for each detected turn. The panel updates a partial line in place and finishes with “When do you open on Sunday?” regardless of what you say. No paid transcription runs. Select **Stop** to release the microphone, end playback and clear the transcript. The browser also stops after 25 seconds. Use Ctrl+C in both terminals to shut down.
 
 This loopback demo has one workspace. Its access code authorizes a fresh room with a 60-second join token and microphone-only publishing. The signing secret stays on the server. Keep the service local. A shared or deployed version needs user sign-in and organization membership checks.
 
-For a synthetic microphone test, stop the web dev server, leave the demo running and run these commands from `apps/web` in the second terminal. Chrome uses fake audio devices. The test checks invalid credentials, the returned frequency and microphone release.
+For a synthetic microphone test, stop the web dev server, leave the demo running and run these commands from `apps/web` in the second terminal. Chrome uses fake audio devices. The tests cover invalid credentials, tone frequency, microphone release, denied permission and duplicate transcript updates. The full speech test requires Windows with a local English speech voice and `pwsh.exe` on PATH.
 
 ```powershell
 npm.cmd run build
@@ -102,7 +104,9 @@ Expect four passing checks. Windows synthesizes speech in memory. The real [Sile
 
 The adapter in `services/voice-engine/transcription.py` accepts a microphone track or 16 kHz mono PCM frames. Its callback receives a turn number, text and a final flag. Replace partial text until a segment is final, then retain that segment. A [final segment](https://developers.deepgram.com/docs/understand-endpointing-interim-results) can arrive before Silero ends the turn.
 
-The browser still runs the local tone test. The English Nova-3 configuration is unverified against the paid service. Review [Deepgram pricing](https://deepgram.com/pricing) and get approval before a live test. Keep credentials server-side and never log transcripts or audio.
+The demo worker sends reliable LiveKit packets on `demo.transcript.v1` only to the authorized caller. Segment numbers advance after each final and revision numbers increase across the session. The browser accepts only agent messages and ignores stale or repeated updates. No transcript history is stored.
+
+The English Nova-3 configuration is unverified against the paid service. Review [Deepgram pricing](https://deepgram.com/pricing) and get approval before a live test. Keep credentials server-side and never log transcripts or audio.
 
 ## Local LiveKit check
 

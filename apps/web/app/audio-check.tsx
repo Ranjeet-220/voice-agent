@@ -10,11 +10,13 @@ import {
 import createClient from "openapi-fetch";
 import { useEffect, useRef, useState } from "react";
 import type { paths } from "../../../packages/api-client/schema";
+import { type Caption, decodeCaption, updateCaptions } from "./transcripts";
 
 const client = createClient<paths>();
 const initial = "Start to share your microphone and hear a short test tone.";
 export default function AudioCheck({ online }: { online: boolean }) {
 	const [active, setActive] = useState(false);
+	const [lines, setLines] = useState<Caption[]>([]);
 	const [message, setMessage] = useState(initial);
 	const access = useRef<HTMLInputElement>(null);
 	const audio = useRef<HTMLAudioElement>(null);
@@ -46,6 +48,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			current.current = null;
 			clearTimeout(timer);
 			controller.abort();
+			setLines([]);
 			mic?.stop();
 			if (output) {
 				output.pause();
@@ -57,6 +60,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setActive(false);
 		}
 		current.current = stop;
+		setLines([]);
 		setActive(true);
 		setMessage("Connecting to the local audio server…");
 		try {
@@ -77,6 +81,16 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			room.on(RoomEvent.Disconnected, () =>
 				stop("Disconnected. Microphone off."),
 			);
+			room.on(RoomEvent.DataReceived, (bytes, sender, _, topic) => {
+				if (
+					controller.signal.aborted ||
+					!sender?.isAgent ||
+					topic !== "demo.transcript.v1"
+				)
+					return;
+				const item = decodeCaption(bytes);
+				if (item) setLines((lines) => updateCaptions(lines, item));
+			});
 			room.on(RoomEvent.TrackSubscribed, (track) => {
 				if (
 					!output ||
@@ -90,16 +104,11 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					.then(() => {
 						if (!controller.signal.aborted)
 							setMessage(
-								"Test tone received. Select Stop to turn off the microphone.",
+								"Test tone received. Speak, then pause to see a sample transcript.",
 							);
 					})
 					.catch(() => stop("Allow audio playback and try again."));
 			});
-			await room.connect("ws://127.0.0.1:7880", data.token);
-			if (controller.signal.aborted) {
-				await room.disconnect();
-				return;
-			}
 			setMessage("Allow microphone access to continue.");
 			mic = await createLocalAudioTrack();
 			if (controller.signal.aborted) {
@@ -107,6 +116,12 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				return;
 			}
 			mic.mediaStreamTrack.onended = () => stop("Microphone disconnected.");
+			setMessage("Microphone on. Connecting to LiveKit…");
+			await room.connect("ws://127.0.0.1:7880", data.token);
+			if (controller.signal.aborted) {
+				await room.disconnect();
+				return;
+			}
 			setMessage("Microphone on. Waiting for the test tone…");
 			await room.localParticipant.publishTrack(mic, {
 				source: Track.Source.Microphone,
@@ -144,6 +159,23 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				</button>
 			)}
 			<p aria-live="polite">{message}</p>
+			{active && (
+				<section className="transcript" aria-label="Demo transcript">
+					<strong>Demo transcript</strong>
+					<small>Speech triggers scripted text. Stop clears it.</small>
+					<div aria-live="polite" aria-relevant="additions text">
+						{lines.length === 0 ? (
+							<p>Waiting for speech…</p>
+						) : (
+							lines.map((line) => (
+								<p key={line.segment} data-final={line.final}>
+									{line.text}
+								</p>
+							))
+						)}
+					</div>
+				</section>
+			)}
 			<audio ref={audio} autoPlay>
 				<track kind="captions" />
 			</audio>
