@@ -1,0 +1,140 @@
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+	background:
+		radial-gradient(ellipse at top, #e1f2e9, transparent 62%), #f5f7f4;
+	color: #162e27;
+	font-family: "Segoe UI", Arial, sans-serif;
+}
+main {
+	min-height: 100svh;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	padding: 28px 16px 7vh;
+}
+header,
+.top,
+footer,
+.endpoint,
+button {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+header {
+	font-weight: 650;
+	font-size: 21px;
+	letter-spacing: -0.7px;
+	margin-bottom: 28px;
+}
+section {
+	--ink: #16754f;
+	--wave: #21a675;
+	--wash: #eefaf3;
+	width: min(100%, 552px);
+	background: white;
+	border: 1px solid #dce5df;
+	border-radius: 25px;
+	padding: clamp(20px, 5vw, 36px);
+	box-shadow:
+		0 20px 64px #213c3010,
+		0 3px 7px #213c3006;
+}
+section[data-status="offline"] {
+	--ink: #a2401b;
+	--wave: #de7849;
+	--wash: #fff4ec;
+}
+section[data-status="checking"] {
+	--ink: #425a54;
+	--wave: #79968e;
+	--wash: #f4f7f6;
+}
+.top,
+footer,
+.endpoint {
+	justify-content: space-between;
+	flex-wrap: wrap;
+}
+.top {
+	font-size: 15px;
+	font-weight: 600;
+}
+.tag {
+	font: 12px monospace;
+	padding: 5px 10px;
+	border: 1px solid #dae3de;
+	border-radius: 20px;
+	color: #496158;
+}
+.signal {
+	display: block;
+	width: 100%;
+	color: var(--wave);
+	margin: 26px auto 15px;
+	background: var(--wash);
+	border-radius: 15px;
+}
+[data-status="offline"] .signal path {
+	transform-origin: center;
+	transform: scaleY(0.09);
+}
+h1 {
+	font-size: clamp(28px, 6vw, 36px);
+	letter-spacing: -1.4px;
+	color: var(--ink);
+	margin: 23px 0 9px;
+}
+p {
+	font-size: 16px;
+	line-height: 1.55;
+	color: #52635e;
+	margin: 0;
+}
+.endpoint {
+	font-size: 14px;
+	border-block: 1px solid #e5ebe7;
+	margin: 26px 0 22px;
+	padding: 17px 0;
+	font-weight: 600;
+}
+code,
+small {
+	color: #52635e;
+	font-size: 13px;
+}
+button {
+	font:
+		600 14px "Segoe UI",
+		sans-serif;
+	background: #163e34;
+	color: white;
+	border: none;
+	border-radius: 11px;
+	padding: 13px 17px;
+	cursor: pointer;
+}
+button:hover {
+	background: #205e4e;
+}
+button:disabled {
+	opacity: 0.65;
+	cursor: wait;
+}
+button:focus-visible {
+	outline: 3px solid #269966;
+	outline-offset: 4px;
+}
+@media (max-width: 420px) {
+	footer {
+		flex-direction: column-reverse;
+	}
+	button {
+		width: 100%;
+		justify-content: center;
+	}
+}
