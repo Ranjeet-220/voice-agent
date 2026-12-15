@@ -8,10 +8,12 @@ import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, aclosing
+from dataclasses import dataclass
 from datetime import time
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
+import aiohttp
 from business_hours import ApprovedHours, AssistantVersion, HoursConversation, OpenHours
 from captions import (
     ControlPublisher,
@@ -21,11 +23,13 @@ from captions import (
 )
 from dialogue import ReplySession, run_dialogue
 from livekit import agents, rtc
-from mock_voice import MockVoiceSuite, open_mock_voice
+from livekit.plugins import deepgram
+from mock_voice import MockTTS, MockVoiceSuite, open_mock_voice
 from replies import ReplyError
 from session_end import Reason, SessionEnd, session_end
 from synthesis import RATE as SPEECH_RATE
-from synthesis import SpeechError
+from synthesis import Speaker, SpeechError
+from transcription import recognizer
 from worker import AGENT_NAME, MIC
 
 DEFAULT_SILENCE_SECONDS = 10.0
@@ -64,13 +68,19 @@ class HoursSnapshot(Protocol):
     def days(self) -> Mapping[str, DayHoursSnapshot | None]: ...
 
 
+@dataclass(slots=True)
+class HoursAudio:
+    stt: deepgram.STT
+    speaker: Speaker
+
+
 WorkspaceLookup = Callable[[str, str], str]
 AssistantLookup = Callable[[str, str, str], AssistantSnapshot]
 HoursLookup = Callable[[str, str, str], HoursSnapshot]
 SessionClaim = Callable[[str, str, str], str]
 SessionComplete = Callable[[str, str, str, Reason, SessionOutcome, int], object]
 ProviderFactory = Callable[
-    [AsyncExitStack, rtc.AudioSource, str], Awaitable[MockVoiceSuite]
+    [AsyncExitStack, rtc.AudioSource, str], Awaitable[MockVoiceSuite | HoursAudio]
 ]
 
 
@@ -120,6 +130,26 @@ def default_session_complete(
         outcome=outcome,
         duration_ms=duration_ms,
     )
+
+
+def _deepgram_key() -> str:
+    key = os.environ.get("DEEPGRAM_API_KEY", "").strip()
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise ValueError(
+            "Live recognition requires a valid server-side DEEPGRAM_API_KEY"
+        )
+    return key
+
+
+async def _deepgram_audio(
+    stack: AsyncExitStack, source: rtc.AudioSource, _instructions: str
+) -> HoursAudio:
+    """Send speech only to the fixed recognition endpoint. Playback stays local."""
+    key = _deepgram_key()
+    session = await stack.enter_async_context(aiohttp.ClientSession())
+    speech = recognizer(session, api_key=key)
+    stack.push_async_callback(speech.aclose)
+    return HoursAudio(speech, await MockTTS().open(stack, source))
 
 
 async def _default_providers(
@@ -367,9 +397,13 @@ async def _run_voice_room(
             reply_snapshots = TopicSnapshots(room, caller, "demo.reply.v1")
             control_pub = ControlPublisher(room, caller)
             transcript_sink = TranscriptPublisher(transcript_snapshots)
-            inner_session: ReplySession = (
-                hours_session if hours_session is not None else suite.conversation
-            )
+            inner_session: ReplySession
+            if hours_session is not None:
+                inner_session = hours_session
+            elif isinstance(suite, MockVoiceSuite):
+                inner_session = suite.conversation
+            else:
+                raise ValueError("Live recognition requires approved hours mode")
             tracked_chat = ReplySnapshotSession(inner_session, reply_snapshots)
 
             def handle_interrupt() -> None:
@@ -470,12 +504,24 @@ async def dialogue_job(ctx: agents.JobContext) -> None:
     await dialogue_entrypoint(ctx)
 
 
+async def deepgram_job(ctx: agents.JobContext) -> None:
+    await dialogue_entrypoint(
+        ctx, dialogue_mode="hours", provider_factory=_deepgram_audio
+    )
+
+
 def create_dialogue_server(
     url: str,
     key: str,
     secret: str,
+    *,
+    deepgram_stt: bool = False,
 ) -> agents.AgentServer:
-    """Register the mock voice dialogue worker under local-tone (do not run with local_demo.py)."""
+    """Select one job entrypoint before LiveKit spawns its worker processes."""
+    if deepgram_stt:
+        _deepgram_key()
+        if _resolve_mode(None) != "hours":
+            raise ValueError("Live recognition requires VOICE_MODE=hours")
     server = agents.AgentServer(
         ws_url=url,
         api_key=key,
@@ -486,5 +532,7 @@ def create_dialogue_server(
         load_fnc=lambda worker: min(1.0, len(worker.active_jobs) / 3),
         load_threshold=1.0,
     )
-    server.rtc_session(agent_name=AGENT_NAME)(dialogue_job)
+    server.rtc_session(agent_name=AGENT_NAME)(
+        deepgram_job if deepgram_stt else dialogue_job
+    )
     return server

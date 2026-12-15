@@ -255,6 +255,24 @@ Run `.\.venv\Scripts\python.exe services/voice-engine/check_voice_integration.py
 
 `services/voice-engine/local_voice_demo.py` registers under `agent_name="local-tone"` to stay compatible with the existing API without modifying it. Do not run `local_demo.py` and `local_voice_demo.py` simultaneously against the same LiveKit server. Mock mode uses dummy `"offline"` credentials and loopback/in-memory transports only.
 
+## Optional Deepgram recognition (D9)
+
+The default runner and automated tests use scripted recognition even if a key is set. Live recognition sends detected speech to [Deepgram Nova-3](https://developers.deepgram.com/reference/speech-to-text/listen-streaming) in US English with 16 kHz mono PCM, interim results and model improvement opt-out. Check [pricing](https://deepgram.com/pricing) and opt-out terms before approving any billable run. Use a dedicated loopback server, synthetic business data and a fresh access code. Keep keys out of browser fields, shell history and source files.
+
+**One synthetic check.** With separate approval for this check, run the following from the repository root in PowerShell 7. It uses the current process key or asks for it at a masked prompt. A prompted key is removed on exit. The check sends a single Windows-generated Sunday question, verifies the final transcript against a closed Sunday schedule, and prints only the result. No microphone is used.
+
+```powershell
+.\services\voice-engine\check_deepgram.ps1 -Live
+```
+
+**Browser use needs separate approval.** Follow the local microphone setup above with a disposable `ASSISTANT_DB`. In the worker terminal set `$env:VOICE_MODE = "hours"` and `$env:DEEPGRAM_API_KEY = Read-Host "Deepgram key" -MaskInput`. Replace the `local_demo.py` invocation inside the server startup block with the command below. Run only one worker. Clear the key from that shell after stopping it.
+
+```powershell
+.\.venv\Scripts\python.exe services/voice-engine/local_voice_demo.py --deepgram-stt
+```
+
+Every authorized session on this worker uses billable recognition. Save the workspace hours before Start. Ask about a weekday other than Saturday or Sunday to distinguish the real transcript from scripted turns. The worker uses the room's pinned schedule, shows the answer as text and plays a local tone. No live language model or speech synthesis is enabled. Missing credentials or incompatible instructions mode prevent startup. Restart without the flag to return to mock recognition.
+
 ## Integrated two-workspace flow and shared contracts
 
 To test the integrated R5–R7 + D8 two-workspace voice flow locally (using a disposable `ASSISTANT_DB`, loopback FastAPI + Next.js + LiveKit, synthetic Chrome speech and mock TTS/LLM), run `.\services\voice-engine\check_two_businesses.ps1` after building `apps/web`. Shared contract decisions on `feature/voice-integration` for Ranjeet's review:

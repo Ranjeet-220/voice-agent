@@ -90,6 +90,38 @@ class FakeRoomContext:
 
 
 class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_live_stt_requires_explicit_selection_and_key(self) -> None:
+        args = ("ws://127.0.0.1:7880", "local", "offline")
+        with (
+            patch.dict(os.environ, DEEPGRAM_API_KEY="offline", VOICE_MODE="hours"),
+            patch("bridge.agents.AgentServer") as server,
+        ):
+            register = server.return_value.rtc_session.return_value
+            bridge.create_dialogue_server(*args)
+            register.assert_called_once_with(bridge.dialogue_job)
+            bridge.create_dialogue_server(*args, deepgram_stt=True)
+            register.assert_called_with(bridge.deepgram_job)
+            os.environ["VOICE_MODE"] = "instructions"
+            with self.assertRaisesRegex(ValueError, "VOICE_MODE"):
+                bridge.create_dialogue_server(*args, deepgram_stt=True)
+            os.environ["VOICE_MODE"] = "hours"
+            for key in ("", "   ", "bad\nkey"):
+                os.environ["DEEPGRAM_API_KEY"] = key
+                with self.assertRaisesRegex(ValueError, "DEEPGRAM_API_KEY"):
+                    bridge.create_dialogue_server(*args, deepgram_stt=True)
+            self.assertEqual(register.call_count, 2)
+
+    async def test_live_job_checks_room_before_opening_speech(self) -> None:
+        fake = FakeRoomContext(caller="caller", room_name="room")
+        with (
+            patch("bridge.default_workspace_lookup", side_effect=PermissionError),
+            patch("bridge._deepgram_audio") as factory,
+        ):
+            await bridge.deepgram_job(fake.ctx)
+            factory.assert_not_called()
+            fake.ctx.connect.assert_not_called()
+            fake.ctx.shutdown.assert_called_once()
+
     async def test_shutdown_survives_database_failure(self) -> None:
         fake = FakeRoomContext(caller="caller", room_name="room")
         persist = Mock(side_effect=sqlite3.OperationalError("private details"))
