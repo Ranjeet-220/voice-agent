@@ -22,6 +22,8 @@ from captions import (
     TranscriptPublisher,
 )
 from dialogue import ReplySession, run_dialogue
+from gemini_hours import GeminiHours, business_clock, gemini_key, open_gemini
+from google.genai.client import AsyncClient
 from livekit import agents, rtc
 from livekit.plugins import deepgram
 from mock_voice import MockTTS, MockVoiceSuite, open_mock_voice
@@ -72,6 +74,7 @@ class HoursSnapshot(Protocol):
 class HoursAudio:
     stt: deepgram.STT
     speaker: Speaker
+    gemini: AsyncClient | None = None
 
 
 WorkspaceLookup = Callable[[str, str], str]
@@ -150,6 +153,14 @@ async def _deepgram_audio(
     speech = recognizer(session, api_key=key)
     stack.push_async_callback(speech.aclose)
     return HoursAudio(speech, await MockTTS().open(stack, source))
+
+
+async def _gemini_audio(
+    stack: AsyncExitStack, source: rtc.AudioSource, instructions: str
+) -> HoursAudio:
+    audio = await _deepgram_audio(stack, source, instructions)
+    audio.gemini = await open_gemini(stack)
+    return audio
 
 
 async def _default_providers(
@@ -400,6 +411,10 @@ async def _run_voice_room(
             inner_session: ReplySession
             if hours_session is not None:
                 inner_session = hours_session
+                if isinstance(suite, HoursAudio) and suite.gemini is not None:
+                    inner_session = GeminiHours(
+                        suite.gemini, hours_session, business_clock()
+                    )
             elif isinstance(suite, MockVoiceSuite):
                 inner_session = suite.conversation
             else:
@@ -510,14 +525,26 @@ async def deepgram_job(ctx: agents.JobContext) -> None:
     )
 
 
+async def gemini_job(ctx: agents.JobContext) -> None:
+    await dialogue_entrypoint(
+        ctx, dialogue_mode="hours", provider_factory=_gemini_audio
+    )
+
+
 def create_dialogue_server(
     url: str,
     key: str,
     secret: str,
     *,
     deepgram_stt: bool = False,
+    gemini_hours: bool = False,
 ) -> agents.AgentServer:
     """Select one job entrypoint before LiveKit spawns its worker processes."""
+    if gemini_hours:
+        if not deepgram_stt:
+            raise ValueError("--gemini-hours requires --deepgram-stt")
+        gemini_key()
+        business_clock()
     if deepgram_stt:
         _deepgram_key()
         if _resolve_mode(None) != "hours":
@@ -532,7 +559,6 @@ def create_dialogue_server(
         load_fnc=lambda worker: min(1.0, len(worker.active_jobs) / 3),
         load_threshold=1.0,
     )
-    server.rtc_session(agent_name=AGENT_NAME)(
-        deepgram_job if deepgram_stt else dialogue_job
-    )
+    job = deepgram_job if deepgram_stt else dialogue_job
+    server.rtc_session(agent_name=AGENT_NAME)(gemini_job if gemini_hours else job)
     return server

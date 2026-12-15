@@ -109,6 +109,9 @@ class HoursTests(unittest.IsolatedAsyncioTestCase):
             "Can you tell me if you\u2019re open on Sunday?",
             "What\u2019s your Sunday hours?",
             "Do you open on Sundays?",
+            "Is your clinic open on Sunday?",
+            "What are your timings on Sunday?",
+            "Are you guys open Sunday?",
         ):
             self.assertEqual(
                 await self.ask(self.closed, question),

@@ -14,13 +14,16 @@ import uvicorn
 from bridge import create_dialogue_server
 
 
-async def main(server: uvicorn.Server, *, deepgram_stt: bool = False) -> None:
+async def main(
+    server: uvicorn.Server, *, deepgram_stt: bool = False, gemini_hours: bool = False
+) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
     worker = create_dialogue_server(
         "ws://127.0.0.1:7880",
         os.environ["LIVEKIT_API_KEY"],
         os.environ["LIVEKIT_API_SECRET"],
         deepgram_stt=deepgram_stt,
+        gemini_hours=gemini_hours,
     )
     ready = asyncio.Event()
     worker.on("worker_registered", lambda *_: ready.set())
@@ -41,7 +44,19 @@ if __name__ == "__main__":
         action="store_true",
         help="Send detected caller speech to Deepgram Nova-3 (billable). Replies use saved hours and local tones.",
     )
+    parser.add_argument(
+        "--gemini-hours",
+        action="store_true",
+        help="Send caller text to Gemini Flash to interpret hours questions. Requires --deepgram-stt.",
+    )
     args = parser.parse_args()
+    if args.gemini_hours:
+        if not args.deepgram_stt:
+            parser.error("--gemini-hours requires --deepgram-stt")
+        print(
+            "LIVE intent recognition: caller text goes to Gemini. Charges may apply.",
+            flush=True,
+        )
     if args.deepgram_stt:
         print(
             "LIVE recognition: detected speech goes to Deepgram and may incur charges.",
@@ -57,5 +72,6 @@ if __name__ == "__main__":
                 )
             ),
             deepgram_stt=args.deepgram_stt,
+            gemini_hours=args.gemini_hours,
         )
     )
