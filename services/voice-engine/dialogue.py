@@ -2,17 +2,22 @@
 
 import asyncio
 from collections.abc import Callable
+from typing import Protocol
 
 from livekit import rtc
 from livekit.plugins import deepgram
-from replies import Conversation
+from session_end import SessionEnd, session_end
 from synthesis import Speaker
 from transcription import Transcript, transcribe_microphone
 
 
+class ReplySession(Protocol):
+    async def reply(self, question: str, emit: Callable[[str], None]) -> None: ...
+
+
 async def answer_turn(
     question: str,
-    conversation: Conversation,
+    conversation: ReplySession,
     on_reply: Callable[[str], None],
     speaker: Speaker | None = None,
 ) -> None:
@@ -39,12 +44,13 @@ async def answer_turn(
 async def run_dialogue(
     track: rtc.RemoteAudioTrack | rtc.LocalAudioTrack,
     speech: deepgram.STT,
-    conversation: Conversation,
+    conversation: ReplySession,
     on_transcript: Callable[[Transcript], None],
     on_reply: Callable[[str], None],
     *,
     speaker: Speaker | None = None,
     silence_seconds: float = 30.0,
+    on_end: Callable[[SessionEnd], None] | None = None,
 ) -> None:
     """Interrupt at speech onset. Count silence only while waiting for a caller."""
     if silence_seconds <= 0:
@@ -76,7 +82,7 @@ async def run_dialogue(
             response = None
             update_idle()
 
-    async with asyncio.TaskGroup() as tasks:
+    async with session_end(on_end) as finish, asyncio.TaskGroup() as tasks:
 
         def answer(question: str) -> None:
             nonlocal response
@@ -103,6 +109,8 @@ async def run_dialogue(
         update_idle()
         try:
             await ended.wait()
+            if not listener.done():
+                finish("silence")
         finally:
             ended.set()
             update_idle()

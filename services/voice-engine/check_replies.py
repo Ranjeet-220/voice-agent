@@ -11,6 +11,7 @@ from dialogue import run_dialogue
 from livekit import rtc
 from livekit.plugins import deepgram
 from replies import Conversation, ReplyError
+from session_end import SessionEnd
 
 
 class ReplyTests(unittest.IsolatedAsyncioTestCase):
@@ -46,6 +47,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_silence_releases_listener(self) -> None:
         closed = asyncio.Event()
+        events: list[SessionEnd] = []
 
         async def microphone(*_: object, **kwargs: object) -> None:
             try:
@@ -62,7 +64,9 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
                 lambda _: None,
                 lambda _: None,
                 silence_seconds=0.1,
+                on_end=events.append,
             )
+        self.assertEqual([event.reason for event in events], ["silence"])
         self.assertTrue(closed.is_set())
         self.assertFalse(self.demo.histories)
 
