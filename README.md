@@ -209,6 +209,15 @@ For R6, the backend must authorize the session and fetch the approved schedule f
 
 The hours responder supports common English weekday questions (including shorthand like `Hours Sunday?`, plural/possessive weekday forms, curly apostrophes and polite phrasing) and a single opening interval per day in local business time. Use lowercase weekday keys and `None` for confirmed closures. Omit unknown days. Missing facts, ambiguous questions and unsupported requests prompt clarification without inventing business information. This mode uses the approved schedule directly without contacting Gemini. The browser demo still uses its original fixtures. Workspace storage and the joint browser test remain pending.
 
+## Workspace business hours (R6)
+
+To run with separate businesses (`business-a` and `business-b`), set `WORKSPACE_ACCESS_CODES` to a JSON object mapping each workspace ID to its own random ASCII code of at least 32 characters alongside `ASSISTANT_DB` before starting FastAPI.
+
+- Endpoints `/workspaces/{workspace}/hours`, `/workspaces/{workspace}/assistant`, `/workspaces/{workspace}/assistant/preview`, and `/workspaces/{workspace}/room-grants` authorize the bearer token to its single server-side workspace and return `403` when accessing another workspace.
+- Each room grant snapshots and pins that workspace's approved schedule in `room_hours` alongside `room_assistants`; the voice worker can read it via `room_hours(workspace, room, caller)` in `services/api/assistant.py`.
+- In the browser, choose the workspace under **Workspace**, enter its access code, and open **Business hours** to load and save `Unset`, `Open` (`HH:MM`–`HH:MM`), or `Closed` per weekday.
+- For the two-business browser check, start FastAPI with `WORKSPACE_ACCESS_CODES` for `business-a` and `business-b`, set `R6_TEST_CODE_A` and `R6_TEST_CODE_B` in `apps/web`, and run `npm test -- tests/hours.spec.ts`.
+
 ## Session completion (D7)
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` from the repository root. Run the local LiveKit check below to verify the worker leaves the room after hangup.

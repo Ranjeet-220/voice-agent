@@ -11,12 +11,14 @@ import createClient from "openapi-fetch";
 import { useEffect, useRef, useState } from "react";
 import type { paths } from "../../../packages/api-client/schema";
 import AssistantEditor from "./assistant";
+import HoursEditor from "./hours";
 import { createPlayback } from "./playback";
 import { type Caption, decodeCaption, updateCaptions } from "./transcripts";
 
 const client = createClient<paths>();
 const initial = "Start to share your microphone and hear a short test tone.";
 export default function AudioCheck({ online }: { online: boolean }) {
+	const [workspace, setWorkspace] = useState("demo");
 	const [active, setActive] = useState(false);
 	const [speaking, setSpeaking] = useState(false);
 	const [listening, setListening] = useState(false);
@@ -77,17 +79,23 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			playback = createPlayback(output, setSpeaking, () =>
 				stop("Allow audio playback and try again."),
 			);
-			const { data, response } = await client.POST("/room-grants", {
-				headers: { Authorization: `Bearer ${code}` },
-				signal: controller.signal,
-				cache: "no-store",
-			});
+			const { data, response } = await client.POST(
+				"/workspaces/{workspace}/room-grants",
+				{
+					params: { path: { workspace } },
+					headers: { Authorization: `Bearer ${code}` },
+					signal: controller.signal,
+					cache: "no-store",
+				},
+			);
 			if (controller.signal.aborted) return;
 			if (!data) {
 				stop(
 					response.status === 401
 						? "Check your local access code."
-						: "Local audio is unavailable. Check the API configuration.",
+						: response.status === 403
+							? "Access denied for this workspace."
+							: "Local audio is unavailable. Check the API configuration.",
 				);
 				return;
 			}
@@ -153,6 +161,20 @@ export default function AudioCheck({ online }: { online: boolean }) {
 	}
 	return (
 		<div className="audio-check">
+			<label htmlFor="workspace">Workspace</label>
+			<select
+				id="workspace"
+				value={workspace}
+				disabled={active}
+				onChange={(event) => {
+					setWorkspace(event.target.value);
+					setEpoch((value) => value + 1);
+				}}
+			>
+				<option value="demo">Demo workspace</option>
+				<option value="business-a">Business A</option>
+				<option value="business-b">Business B</option>
+			</select>
 			<label htmlFor="access">Local access code</label>
 			<input
 				type="password"
@@ -217,8 +239,14 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			)}
 			<div hidden={active}>
 				<AssistantEditor
-					key={epoch}
+					key={`assistant-${workspace}-${epoch}`}
 					code={() => access.current?.value.trim() ?? ""}
+					workspace={workspace}
+				/>
+				<HoursEditor
+					key={`hours-${workspace}-${epoch}`}
+					code={() => access.current?.value.trim() ?? ""}
+					workspace={workspace}
 				/>
 			</div>
 			<audio ref={audio}>
