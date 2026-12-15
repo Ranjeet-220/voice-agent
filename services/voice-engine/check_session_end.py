@@ -147,6 +147,49 @@ class EndTests(unittest.IsolatedAsyncioTestCase):
             r"^provider_failure duration_ms=\d+$",
         )
 
+    async def test_callback_failure_does_not_hide_provider_error(self) -> None:
+        def failing_emit(_: SessionEnd) -> None:
+            raise RuntimeError("callback failed")
+
+        async def listen(*_: object, **kwargs: object) -> None:
+            raise agents.APIError("provider boom")
+
+        with (
+            patch("dialogue.transcribe_microphone", listen),
+            self.assertRaises(ExceptionGroup) as caught,
+        ):
+            await run_dialogue(
+                Mock(spec=rtc.LocalAudioTrack),
+                Mock(spec=deepgram.STT),
+                Mock(spec=Conversation),
+                lambda _: None,
+                lambda _: None,
+                on_end=failing_emit,
+            )
+        self.assertTrue(
+            any(isinstance(exc, agents.APIError) for exc in caught.exception.exceptions)
+        )
+
+    async def test_callback_failure_does_not_hide_cancellation(self) -> None:
+        started = asyncio.Event()
+        seen: list[SessionEnd] = []
+
+        def failing_emit(event: SessionEnd) -> None:
+            seen.append(event)
+            raise RuntimeError("callback failed")
+
+        async def hang() -> None:
+            async with session_end(failing_emit):
+                started.set()
+                await asyncio.Event().wait()
+
+        task = asyncio.create_task(hang())
+        await asyncio.wait_for(started.wait(), 3)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual([event.reason for event in seen], ["hangup"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ from datetime import time
 from types import MappingProxyType
 
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+DAY_FORMS = {form: day for day in DAYS for form in (day, f"{day}s", f"{day}'s")}
 ASK_DAY = "Which day would you like to check?"
 UNKNOWN = (
     "I don't have that information. Would you like to check our regular opening hours?"
@@ -75,12 +76,32 @@ class HoursConversation:
 
     async def reply(self, question: str, emit: Callable[[str], None]) -> None:
         words = re.findall(r"[\w']+", question.casefold())
-        days = [word for word in words if word in DAYS]
-        if len(days) > 1:
+        days = [DAY_FORMS[word] for word in words if word in DAY_FORMS]
+        if len(set(days)) > 1:
             emit(ASK_DAY)
             return
-        phrase = " ".join("day" if word in DAYS else word for word in words)
-        phrase = phrase.removeprefix("actually ").removesuffix(" please")
+        phrase = " ".join("day" if word in DAY_FORMS else word for word in words)
+        for prefix in ("actually ", "sorry ", "excuse me ", "hi ", "hello ", "hey "):
+            if phrase.startswith(prefix):
+                phrase = phrase.removeprefix(prefix)
+                break
+        for prefix in (
+            "can you please tell me ",
+            "could you please tell me ",
+            "would you please tell me ",
+            "can you tell me ",
+            "could you tell me ",
+            "would you tell me ",
+            "please tell me ",
+            "tell me ",
+            "do you know ",
+        ):
+            if phrase.startswith(prefix):
+                phrase = phrase.removeprefix(prefix)
+                break
+        for suffix in (" thank you", " thanks", " please"):
+            if phrase.endswith(suffix):
+                phrase = phrase.removesuffix(suffix)
         if not days:
             emit(
                 ASK_DAY
@@ -92,10 +113,12 @@ class HoursConversation:
         # unrelated subjects must not silently receive the regular schedule.
         if not re.fullmatch(
             r"(?:(?:and|what about|how about|on) )?day"
-            r"|(?:when do you|what time do you) (?:open|close) (?:on )?day"
-            r"|are you (?:open|closed) (?:on )?day"
-            r"|(?:what are (?:your|the) )?(?:opening |business )?hours (?:for |on )?day"
-            r"|(?:what are (?:your|the) )?day (?:opening )?hours",
+            r"|(?:when|what time) (?:do|are) you (?:open|close|open and close|closed)(?: on)? day"
+            r"|(?:when|what time) you (?:open|close|open and close)(?: on)? day"
+            r"|(?:are you|is it) (?:open|closed)(?: on)? day"
+            r"|(?:if|whether) you(?:'re| are) (?:open|closed)(?: on)? day"
+            r"|(?:what are )?(?:your |the )?(?:(?:opening|business) )?hours (?:for|on) day"
+            r"|(?:what are )?(?:your |the )?day (?:(?:opening|business) )?hours",
             phrase,
         ):
             emit(UNKNOWN)

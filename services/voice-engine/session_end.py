@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Literal
 
@@ -41,14 +41,23 @@ async def session_end(
         nonlocal reason
         reason = value
 
+    failed = False
     try:
         yield finish
     except asyncio.CancelledError:
+        failed = True
         reason = "hangup"
         raise
-    except Exception as exc:
+    except BaseException as exc:
+        failed = True
         reason = "provider_failure" if _provider_failure(exc) else "error"
         raise
     finally:
         if emit is not None:
-            emit(SessionEnd(reason, (time.monotonic_ns() - started) // 1_000_000))
+            event = SessionEnd(reason, (time.monotonic_ns() - started) // 1_000_000)
+            if failed:
+                # Never allow a failing session-end hook to mask an active error or cancellation.
+                with suppress(Exception):
+                    emit(event)
+            else:
+                emit(event)

@@ -2,12 +2,16 @@
 
 import asyncio
 import unittest
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from business_hours import ApprovedHours, AssistantVersion, HoursConversation, OpenHours
-from dialogue import answer_turn
+from dialogue import answer_turn, run_dialogue
+from livekit import rtc
+from livekit.plugins import deepgram
+from session_end import SessionEnd
 from synthesis import Speaker
 
 
@@ -90,6 +94,68 @@ class HoursTests(unittest.IsolatedAsyncioTestCase):
             OpenHours(time(18), time(9))
         with self.assertRaises(ValueError):
             ApprovedHours(self.a, {"sundy": None})
+
+    async def test_natural_wording_and_unknown_guardrails(self) -> None:
+        for question in (
+            "What time are you open on Sunday?",
+            "What about Sundays?",
+            "Can you tell me your Sunday hours?",
+            "Could you tell me your Sunday opening hours, please?",
+            "What are Sunday's hours?",
+        ):
+            self.assertEqual(
+                await self.ask(self.closed, question),
+                "We're closed on Sunday.",
+                msg=question,
+            )
+            self.assertEqual(
+                await self.ask(self.open, question),
+                "On Sunday, we're open from 11 am to 4 pm.",
+                msg=question,
+            )
+
+        for question in (
+            "What time are you open on Monday?",
+            "Can you tell me your Monday hours?",
+        ):
+            self.assertIn(
+                "don't have confirmed hours", await self.ask(self.open, question)
+            )
+
+        for question in (
+            "Can you tell me your Sunday holiday hours?",
+            "Special Sunday hours?",
+            "What is your phone number on Sundays?",
+            "Do you deliver on Sunday?",
+        ):
+            self.assertIn("don't have", await self.ask(self.open, question))
+
+    async def test_dialogue_runs_hours_with_session_end(self) -> None:
+        replies: list[str] = []
+        events: list[SessionEnd] = []
+        replied = asyncio.Event()
+
+        def record_reply(piece: str) -> None:
+            replies.append(piece)
+            replied.set()
+
+        async def listen(
+            *_: object, on_turn: Callable[[str], None], **kwargs: object
+        ) -> None:
+            on_turn("What about Sundays?")
+            await replied.wait()
+
+        with patch("dialogue.transcribe_microphone", listen):
+            await run_dialogue(
+                Mock(spec=rtc.LocalAudioTrack),
+                Mock(spec=deepgram.STT),
+                self.open,
+                lambda _: None,
+                record_reply,
+                on_end=events.append,
+            )
+        self.assertEqual(replies, ["On Sunday, we're open from 11 am to 4 pm."])
+        self.assertEqual([event.reason for event in events], ["hangup"])
 
 
 if __name__ == "__main__":
