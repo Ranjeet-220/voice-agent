@@ -14,6 +14,8 @@ Use the local API and web setup below. Before starting Uvicorn, set `DEMO_ACCESS
 
 FastAPI stores the current version for the single demo workspace in `services/api/assistant.sqlite3`. Set `ASSISTANT_DB` to choose another local path. Keep this file private. Use synthetic settings only. Changing the access code rotates access to the same workspace. Each room grant includes its starting greeting and version. Instructions stay out of room tokens and grants.
 
+Each grant also stores a server-side copy of the greeting, instructions and version for that room. The local worker can retrieve it with `room_assistant(workspace, room, caller)` from `services/api/assistant.py` using the trusted workspace and dispatched identities. Use the same local database path as the API. The lookup rejects mismatched identities and expires after 120 seconds, covering the 60-second join window and 30-second demo. Issuing a new grant removes expired copies for that workspace. Never fall back to the latest settings if lookup fails. The scripted demo still does not interpret instructions.
+
 For the browser test, start the API with a disposable database path and a temporary access code. Set `R3_TEST_CODE` in the web test terminal to that same code. Run `npm run build` and `npm test -- tests/assistant.spec.ts` from `apps/web`. This test replaces the settings in the test workspace.
 
 ## Browser reply playback
@@ -22,7 +24,7 @@ After the microphone connects, **Listening** changes to **Assistant speaking** w
 
 ### Two-turn local playback check
 
-Use a dedicated empty LiveKit server on loopback with no other workers or users. Install the API requirements and `livekit==1.2.1` in a Python environment. Build the web app with `npm ci` and `npm run build` in `apps/web`. The following Bash commands use that environment from the repository root with `livekit-server` on PATH. Run in a fresh subshell.
+Use a fresh, dedicated LiveKit server on loopback for each run. The one-shot fixture refuses to join a server with an existing room, including a room left over from a previous run. Install the API requirements and `livekit==1.2.1` in a Python environment. Build the web app with `npm ci` and `npm run build` in `apps/web`. The following Bash commands use that environment from the repository root with `livekit-server` on PATH. Run in a fresh subshell.
 
 ```bash
 (
@@ -46,7 +48,7 @@ wait "$fixture"
 )
 ```
 
-The simulated agent cannot subscribe to the microphone. It sends 600 Hz and 1,000 Hz tones on one track. Chrome uses a fake microphone and muted speakers. The test checks both frequencies, a single playback start, two speaking intervals and cleanup. This does not verify speech synthesis or physical speakers.
+The simulated agent cannot subscribe to the microphone. It sends 600 Hz and 1,000 Hz tones on one track. Chrome uses a silent Web Audio microphone and muted speakers. The test checks both frequencies, a single playback start, two speaking intervals and cleanup. A separate check reattaches the same track and delivers a late playback failure from its previous attachment. These checks do not verify speech synthesis or physical speakers.
 
 ## Browser microphone, test tone and demo transcript
 

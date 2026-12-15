@@ -61,6 +61,8 @@ Mocks can verify individual components. Only a joint run counts for these integr
 
 ### Dhananjay · Voice engine
 
+R3/R4 follow-up · Dhananjay · DONE · 15 December 2026 · Pinned local room settings and fixed same-track playback after detachment. 9 API, 21 offline voice and 9 web tests passed. A repeat on a reused LiveKit server missed the tone. All 5 settings, playback and status checks passed twice with fresh servers and one disposable DB. Build, lint, formatting, strict types, Bandit and pip checks passed. Live providers and physical audio untested.
+
 | ID | Task | Acceptance check | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | D0 | Build an offline audio test | A local command replays synthetic audio in order and exits cleanly without keys. | DONE | 2026-12-14 · Mock PCM replay exited cleanly. 4/4 offline tests, Ruff lint and format, strict mypy and Bandit passed. No live providers tested. |

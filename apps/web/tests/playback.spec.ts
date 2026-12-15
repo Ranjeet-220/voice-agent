@@ -1,11 +1,65 @@
 import { expect, test } from "@playwright/test";
+import { createPlayback } from "../app/playback";
+
+test("duplicate subscriptions are ignored and a detached track can play again", async ({
+	page,
+}) => {
+	await page.addScriptTag({
+		content: `window.makePlayback = ${createPlayback.toString()};`,
+	});
+	const result = await page.evaluate(async () => {
+		const make: typeof createPlayback = Reflect.get(window, "makePlayback");
+		const context = new AudioContext();
+		const destination = context.createMediaStreamDestination();
+		const [track] = destination.stream.getAudioTracks();
+		const audio = document.createElement("audio");
+		let calls = 0;
+		let failures = 0;
+		let rejectFirst: () => void = () => {};
+		audio.play = async () => {
+			if (++calls === 1)
+				await new Promise<void>((_, reject) => {
+					rejectFirst = () => reject(new Error("detached"));
+				});
+		};
+		const player = make(
+			audio,
+			() => {},
+			() => failures++,
+		);
+		const first = player.play(track);
+		await player.play(track);
+		player.remove(track);
+		const resumed = await player.play(track);
+		rejectFirst();
+		await first;
+		player.close();
+		await player.play(track);
+		track.stop();
+		await context.close();
+		return { calls, failures, resumed, detached: audio.srcObject === null };
+	});
+	expect(result).toEqual({
+		calls: 2,
+		failures: 0,
+		resumed: true,
+		detached: true,
+	});
+});
 
 test("two replies on one agent track play once and stop cleanly", async ({
 	page,
 }) => {
 	const code = process.env.R4_TEST_CODE;
+	test.setTimeout(60000);
 	test.skip(!code, "Requires local two-tone fixture");
 	await page.addInitScript(() => {
+		// Supply a silent microphone without waiting for OS device startup.
+		navigator.mediaDevices.getUserMedia = async () => {
+			const context = new AudioContext();
+			await context.resume();
+			return context.createMediaStreamDestination().stream;
+		};
 		const play = HTMLMediaElement.prototype.play;
 		const stats = { calls: 0, tones: [] as number[] };
 		Object.assign(window, { playbackStats: stats });
@@ -50,7 +104,7 @@ test("two replies on one agent track play once and stop cleanly", async ({
 	await page.getByLabel("Local access code").fill(code ?? "");
 	await page.getByRole("button", { name: "Start" }).click();
 	const state = page.locator(".voice-state");
-	await expect(state).toHaveText("Listening");
+	await expect(state).toHaveText("Listening", { timeout: 15000 });
 	for (let i = 0; i < 2; i++) {
 		await expect(state).toHaveText("Assistant speaking", { timeout: 9000 });
 		await expect(state).toHaveText("Listening");

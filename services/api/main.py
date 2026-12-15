@@ -11,7 +11,7 @@ from livekit.protocol.agent_dispatch import RoomAgentDispatch
 from livekit.protocol.room import RoomConfiguration
 from pydantic import BaseModel
 
-from assistant import Workspace, router, settings
+from assistant import Workspace, pin_assistant, router, settings
 
 app = FastAPI(title="Voice Agent")
 app.include_router(router)
@@ -46,9 +46,10 @@ def room_grant(
 
     # This credential authorizes only the local demo workspace.
     caller = f"browser-{uuid4().hex}"
+    room = f"demo-{uuid4().hex}"
     grants = api.VideoGrants(
         room_join=True,
-        room=f"demo-{uuid4().hex}",
+        room=room,
         can_publish_data=False,
         can_publish_sources=["microphone"],
         can_subscribe=True,
@@ -62,5 +63,6 @@ def room_grant(
         .with_room_config(RoomConfiguration(agents=[dispatch]))
         .to_jwt()
     )
+    pin_assistant(workspace, room, caller, snapshot)
     response.headers["Cache-Control"] = "no-store"
     return RoomGrant(token=token, greeting=snapshot.greeting, version=snapshot.version)
