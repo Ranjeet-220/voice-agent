@@ -34,14 +34,14 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_post("/v1/speak", self.respond)
         server = await self.stack.enter_async_context(TestServer(app))
-        self.enterContext(
-            patch("synthesis.ENDPOINT", str(server.make_url("/v1/speak")))
-        )
-        session = await self.stack.enter_async_context(aiohttp.ClientSession())
+        self.speak_url = str(server.make_url("/v1/speak"))
+        self.session = await self.stack.enter_async_context(aiohttp.ClientSession())
         self.source = await self.stack.enter_async_context(
             aclosing(rtc.AudioSource(RATE, 1))
         )
-        self.speaker = Speaker(session, self.source, api_key="offline")
+        self.speaker = Speaker(
+            self.session, self.source, api_key="offline", endpoint=self.speak_url
+        )
 
     async def respond(self, request: web.Request) -> web.StreamResponse:
         if request.headers.get("Authorization") != "Token offline" or dict(
@@ -120,6 +120,10 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(SpeechError, "^Speech stream failed$"):
                 await self.speaker.speak("Test")
             self.assertEqual(self.source.queued_duration, 0)
+        with patch("synthesis.ENDPOINT", self.speak_url):
+            patched_speaker = Speaker(self.session, self.source, api_key="offline")
+            with self.assertRaisesRegex(SpeechError, "^Speech stream failed$"):
+                await patched_speaker.speak("Test")
 
     async def test_cancel_during_playback(self) -> None:
         self.release.clear()

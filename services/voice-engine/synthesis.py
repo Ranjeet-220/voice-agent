@@ -18,17 +18,24 @@ class Speaker:
     """Use one speaker per authorized dialogue. The caller owns both resources."""
 
     def __init__(
-        self, session: aiohttp.ClientSession, source: rtc.AudioSource, *, api_key: str
+        self,
+        session: aiohttp.ClientSession,
+        source: rtc.AudioSource,
+        *,
+        api_key: str,
+        endpoint: str | None = None,
     ) -> None:
         if (
             not api_key.strip()
             or source.sample_rate != RATE
             or source.num_channels != 1
+            or (endpoint is not None and not endpoint.strip())
         ):
             raise ValueError("Expected a speech credential and 16 kHz mono source")
         self._session = session
         self._source = source
         self._key = api_key
+        self._endpoint = endpoint
         self._lock = asyncio.Lock()
 
     async def speak(self, text: str) -> None:
@@ -48,8 +55,9 @@ class Speaker:
                 raise SpeechError("Speech stream failed") from None
 
     async def _stream(self, text: str) -> None:
+        endpoint = self._endpoint if self._endpoint is not None else ENDPOINT
         async with self._session.post(
-            ENDPOINT,
+            endpoint,
             headers={"Authorization": f"Token {self._key}"},
             params={
                 "model": "aura-2-thalia-en",

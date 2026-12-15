@@ -217,6 +217,14 @@ The demo worker reports a single shutdown reason and elapsed milliseconds to its
 
 For R7, use one reporting boundary per session. Bind the callback to the backend-authorized workspace and session, and keep test records separate from live totals. The event contains no identity, transcript, instructions or provider error text. This local check does not persist records or verify the two-workspace browser flow.
 
+## Mock browser voice integration (D8)
+
+Run `.\.venv\Scripts\python.exe services/voice-engine/check_voice_integration.py -v` for offline checks, and `.\services\voice-engine\check_browser_voice.ps1` (after building `apps/web`) for the Chrome synthetic-microphone check.
+
+`services/voice-engine/bridge.py` connects the authorized LiveKit microphone to `run_dialogue`, performs a fail-closed `room_assistant` lookup via `ASSISTANT_DB`, publishes `demo.transcript.v1` and `demo.reply.v1` snapshots with independent monotonic revisions (dropping queued stale output from interrupted turns), streams mock synthesized speech over one `assistant-reply` track using an explicit loopback TTS endpoint, and emits one authoritative `SessionEnd` after cleanup. The mock demo uses a 10-second silence timeout while preserving the 30-second `run_dialogue` default.
+
+`services/voice-engine/local_voice_demo.py` registers under `agent_name="local-tone"` to stay compatible with the existing API without modifying it. Do not run `local_demo.py` and `local_voice_demo.py` simultaneously against the same LiveKit server. Mock mode uses dummy `"offline"` credentials and loopback/in-memory transports only.
+
 ## Local LiveKit check
 
 Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.
