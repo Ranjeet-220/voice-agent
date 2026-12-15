@@ -190,6 +190,41 @@ class EndTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual([event.reason for event in seen], ["hangup"])
 
+    async def test_callback_cancelled_error_does_not_hide_provider_error(self) -> None:
+        seen: list[SessionEnd] = []
+
+        def cancelled_emit(event: SessionEnd) -> None:
+            seen.append(event)
+            raise asyncio.CancelledError("callback cancelled")
+
+        async def listen(*_: object, **kwargs: object) -> None:
+            raise agents.APIError("provider boom")
+
+        with (
+            patch("dialogue.transcribe_microphone", listen),
+            self.assertRaises(ExceptionGroup) as caught,
+        ):
+            await run_dialogue(
+                Mock(spec=rtc.LocalAudioTrack),
+                Mock(spec=deepgram.STT),
+                Mock(spec=Conversation),
+                lambda _: None,
+                lambda _: None,
+                on_end=cancelled_emit,
+            )
+        self.assertEqual([event.reason for event in seen], ["provider_failure"])
+        self.assertTrue(
+            any(isinstance(exc, agents.APIError) for exc in caught.exception.exceptions)
+        )
+
+    async def test_callback_system_exception_not_suppressed(self) -> None:
+        def fatal_emit(_: SessionEnd) -> None:
+            raise SystemExit(2)
+
+        with self.assertRaises(SystemExit):
+            async with session_end(fatal_emit):
+                raise ReplyError("provider boom")
+
 
 if __name__ == "__main__":
     unittest.main()

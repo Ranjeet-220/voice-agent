@@ -57,7 +57,7 @@ async def session_end(
             event = SessionEnd(reason, (time.monotonic_ns() - started) // 1_000_000)
             if failed:
                 # Never allow a failing session-end hook to mask an active error or cancellation.
-                with suppress(Exception):
+                with suppress(Exception, asyncio.CancelledError):
                     emit(event)
             else:
                 emit(event)

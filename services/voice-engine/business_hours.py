@@ -75,7 +75,8 @@ class HoursConversation:
             )
 
     async def reply(self, question: str, emit: Callable[[str], None]) -> None:
-        words = re.findall(r"[\w']+", question.casefold())
+        normalized = question.replace("\u2019", "'").replace("\u2018", "'").casefold()
+        words = re.findall(r"[\w']+", normalized)
         days = [DAY_FORMS[word] for word in words if word in DAY_FORMS]
         if len(set(days)) > 1:
             emit(ASK_DAY)
@@ -92,8 +93,11 @@ class HoursConversation:
             "can you tell me ",
             "could you tell me ",
             "would you tell me ",
+            "can you let me know ",
+            "could you let me know ",
             "please tell me ",
             "tell me ",
+            "let me know ",
             "do you know ",
         ):
             if phrase.startswith(prefix):
@@ -115,10 +119,11 @@ class HoursConversation:
             r"(?:(?:and|what about|how about|on) )?day"
             r"|(?:when|what time) (?:do|are) you (?:open|close|open and close|closed)(?: on)? day"
             r"|(?:when|what time) you (?:open|close|open and close)(?: on)? day"
+            r"|do you (?:open|close)(?: on)? day"
             r"|(?:are you|is it) (?:open|closed)(?: on)? day"
             r"|(?:if|whether) you(?:'re| are) (?:open|closed)(?: on)? day"
-            r"|(?:what are )?(?:your |the )?(?:(?:opening|business) )?hours (?:for|on) day"
-            r"|(?:what are )?(?:your |the )?day (?:(?:opening|business) )?hours",
+            r"|(?:what(?:'s| is| are) )?(?:your |the )?(?:(?:opening|business) )?hours (?:(?:for|on) )?day"
+            r"|(?:what(?:'s| is| are) )?(?:your |the )?day (?:(?:opening|business) )?hours",
             phrase,
         ):
             emit(UNKNOWN)

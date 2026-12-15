@@ -97,11 +97,18 @@ class HoursTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_natural_wording_and_unknown_guardrails(self) -> None:
         for question in (
+            "Opening hours Sunday?",
+            "Hours Sunday?",
+            "What are your hours Sunday?",
             "What time are you open on Sunday?",
             "What about Sundays?",
             "Can you tell me your Sunday hours?",
             "Could you tell me your Sunday opening hours, please?",
             "What are Sunday's hours?",
+            "What are Sunday\u2019s hours?",
+            "Can you tell me if you\u2019re open on Sunday?",
+            "What\u2019s your Sunday hours?",
+            "Do you open on Sundays?",
         ):
             self.assertEqual(
                 await self.ask(self.closed, question),
@@ -115,6 +122,7 @@ class HoursTests(unittest.IsolatedAsyncioTestCase):
             )
 
         for question in (
+            "Hours Monday?",
             "What time are you open on Monday?",
             "Can you tell me your Monday hours?",
         ):
@@ -123,6 +131,7 @@ class HoursTests(unittest.IsolatedAsyncioTestCase):
             )
 
         for question in (
+            "Opening hours Sunday holiday?",
             "Can you tell me your Sunday holiday hours?",
             "Special Sunday hours?",
             "What is your phone number on Sundays?",

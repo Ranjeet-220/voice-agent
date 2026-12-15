@@ -29,7 +29,7 @@ class AssistantTests(TestCase):
         self.headers = {"Authorization": f"Bearer {code}"}
         self.body = {"greeting": " Welcome! ", "instructions": "Be brief."}
 
-    def test_access(self):
+    def test_access(self) -> None:
         for method, path in (
             ("GET", "/assistant"),
             ("PUT", "/assistant"),
@@ -47,7 +47,7 @@ class AssistantTests(TestCase):
             self.client.get("/assistant", headers=self.headers).status_code, 503
         )
 
-    def test_validation(self):
+    def test_validation(self) -> None:
         for patch_data in (
             {"workspace": "other"},
             {"instructions": " "},
@@ -99,7 +99,7 @@ class AssistantTests(TestCase):
         ):
             room_assistant("demo", room, caller)
 
-    def test_persistence_and_preview(self):
+    def test_persistence_and_preview(self) -> None:
         self.client.headers.update(self.headers)
         result = self.client.put("/assistant", json=self.body)
         self.assertEqual(result.headers["cache-control"], "no-store")
