@@ -6,7 +6,27 @@ from collections.abc import Callable
 from livekit import rtc
 from livekit.plugins import deepgram
 from replies import Conversation
+from synthesis import Speaker
 from transcription import Transcript, transcribe_microphone
+
+
+async def answer_turn(
+    question: str,
+    conversation: Conversation,
+    on_reply: Callable[[str], None],
+    speaker: Speaker | None = None,
+) -> None:
+    """Display text immediately, but speak only a successfully completed reply."""
+    pieces: list[str] = []
+
+    def emit(piece: str) -> None:
+        on_reply(piece)
+        if speaker is not None:
+            pieces.append(piece)
+
+    await conversation.reply(question, emit)
+    if speaker is not None:
+        await speaker.speak("".join(pieces))
 
 
 async def run_dialogue(
@@ -15,6 +35,8 @@ async def run_dialogue(
     conversation: Conversation,
     on_transcript: Callable[[Transcript], None],
     on_reply: Callable[[str], None],
+    *,
+    speaker: Speaker | None = None,
 ) -> None:
     """Keep listening during generation. Cancel both tasks together on hangup."""
     turns: asyncio.Queue[str | None] = asyncio.Queue(maxsize=8)
@@ -28,4 +50,4 @@ async def run_dialogue(
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(listen())
         while (question := await turns.get()) is not None:
-            await conversation.reply(question, on_reply)
+            await answer_turn(question, conversation, on_reply, speaker)

@@ -127,6 +127,20 @@ Use a separate `Conversation` for each authorized session. `run_dialogue` in `se
 
 The browser still displays the demo transcript only. Displaying replies is part of R3. Live model behavior, latency and costs are unverified. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and obtain approval before a paid test.
 
+## Offline spoken replies (D4)
+
+From the repository root with the voice dependencies installed and an English Windows speech voice available, run
+
+```powershell
+.\services\voice-engine\check_synthesis.ps1
+```
+
+The check uses Windows speech in memory for two distinct replies. A loopback server simulates the [Deepgram Speak endpoint](https://developers.deepgram.com/reference/text-to-speech/speak-request). It splits samples across HTTP chunks and waits for the first audio submission before sending the rest. The test verifies both replies on a local LiveKit track. No speaker, API key or paid request is needed.
+
+For R4, publish one reply track per authorized room from a dedicated `rtc.AudioSource(16000, 1)`. Pass the session's `Speaker` to `run_dialogue` using the `speaker` keyword. The caller owns the HTTP session, source and track cleanup. Text streams immediately. Each completed answer triggers one synthesis request, and audio plays as it arrives. Without a speaker the existing text path stays active. Browser playback of replies is pending R4.
+
+The adapter requests [Aura-2 Thalia in US English](https://developers.deepgram.com/docs/tts-models) with [headerless linear16 audio](https://developers.deepgram.com/docs/tts-media-output-settings) and model improvement opt-out. Verify [character pricing](https://deepgram.com/pricing) including opt-out terms and obtain explicit approval before testing live synthesis.
+
 ## Local LiveKit check
 
 Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.
