@@ -7,9 +7,12 @@ import unittest
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, aclosing
 
+from demo_replies import DemoReplies
 from demo_speech import DemoSpeech
+from dialogue import run_dialogue
 from livekit import rtc
-from transcription import Transcript, transcribe, transcribe_microphone
+from replies import Conversation
+from transcription import Transcript, transcribe
 
 SILENCE = bytes(32000)
 speech: bytes
@@ -36,8 +39,15 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_turns_in_order(self) -> None:
         pcm = SILENCE + (speech + SILENCE) * 2
+        completed: list[str] = []
         async with asyncio.timeout(30):
-            await transcribe(frames(pcm), self.provider, self.results.append)
+            await transcribe(
+                frames(pcm),
+                self.provider,
+                self.results.append,
+                on_turn=completed.append,
+            )
+        self.assertTrue(completed == ["When do you open on Sunday?"] * 2)
         self.assertEqual(self.demo.connections, 2)
         self.assertEqual(
             self.results,
@@ -52,26 +62,34 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-    async def test_livekit_audio_track(self) -> None:
+    async def test_livekit_audio_track_to_reply(self) -> None:
         finished = asyncio.Event()
+        replies: list[str] = []
+        demo = DemoReplies()
 
-        def emit(item: Transcript) -> None:
-            self.results.append(item)
-            if item.final:
+        def emit(piece: str) -> None:
+            replies.append(piece)
+            if len(replies) == 2:
                 finished.set()
 
         async with (
             asyncio.timeout(60),
+            AsyncExitStack() as stack,
             aclosing(rtc.AudioSource(16000, 1)) as source,
             asyncio.TaskGroup() as tasks,
         ):
+            session = Conversation(await demo.open(stack), instructions="Sunday 11 am.")
             track = rtc.LocalAudioTrack.create_audio_track("synthetic", source)
-            task = tasks.create_task(transcribe_microphone(track, self.provider, emit))
+            task = tasks.create_task(
+                run_dialogue(track, self.provider, session, self.results.append, emit)
+            )
             async for frame in frames(SILENCE + speech + SILENCE):
                 await source.capture_frame(frame)
             await finished.wait()
             task.cancel()
         self.assertEqual([item.final for item in self.results], [False, False, True])
+        self.assertEqual(len(demo.histories), 1)
+        self.assertTrue("".join(replies) == "We open at eleven.")
 
     async def test_hangup_during_speech(self) -> None:
         async def microphone() -> AsyncGenerator[rtc.AudioFrame, None]:

@@ -108,6 +108,23 @@ The demo worker sends reliable LiveKit packets on `demo.transcript.v1` only to t
 
 The English Nova-3 configuration is unverified against the paid service. Review [Deepgram pricing](https://deepgram.com/pricing) and get approval before a live test. Keep credentials server-side and never log transcripts or audio.
 
+## Offline Gemini Flash reply check
+
+After installing the voice engine requirements into the root Python 3.11 environment, run these commands from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe services/voice-engine/check_replies.py -v
+.\services\voice-engine\check_transcription.ps1
+```
+
+The first command exercises the [Google Gen AI SDK](https://googleapis.github.io/python-genai/) with an in-memory HTTP transport. The simulated provider answers a follow-up about Sunday only when the SDK sends the prior Saturday question and answer. Other tests cover cancellation, session isolation, incomplete replies, rejected requests and blank input.
+
+The second command includes a synthetic LiveKit track check. Silero detects the turn, the local Deepgram fixture supplies partial and final text, and the simulated Gemini endpoint receives one completed question. Neither command requires a provider key.
+
+Use a separate `Conversation` for each authorized session. `run_dialogue` in `services/voice-engine/dialogue.py` forwards transcript updates immediately and streams reply text after the turn closes. The adapter keeps up to eight completed question and answer pairs in memory. Failed or cancelled turns do not enter the history.
+
+The browser still displays the demo transcript only. Displaying replies is part of R3. Live model behavior, latency and costs are unverified. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and obtain approval before a paid test.
+
 ## Local LiveKit check
 
 Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.

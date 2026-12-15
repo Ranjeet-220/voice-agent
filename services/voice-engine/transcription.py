@@ -63,6 +63,8 @@ async def transcribe(
     frames: AsyncIterable[rtc.AudioFrame],
     provider: deepgram.STT,
     emit: Callable[[Transcript], None],
+    *,
+    on_turn: Callable[[str], None] | None = None,
 ) -> None:
     """Consume mono 16 kHz frames. Finish each provider stream before the next turn."""
     detector = await asyncio.to_thread(silero.VAD.load)
@@ -78,6 +80,13 @@ async def transcribe(
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(feed())
             turn = 0
+            segments: list[str] = []
+
+            def receive(item: Transcript) -> None:
+                emit(item)
+                if on_turn and item.final:
+                    segments.append(item.text)
+
             async for start in activity:
                 if start.type != vad.VADEventType.START_OF_SPEECH:
                     continue
@@ -87,7 +96,7 @@ async def transcribe(
                     aclosing(provider.stream(conn_options=options)) as stream,
                     asyncio.TaskGroup() as readers,
                 ):
-                    reader = readers.create_task(_read_results(stream, turn, emit))
+                    reader = readers.create_task(_read_results(stream, turn, receive))
                     # The start event already contains the trigger frame and pre-roll.
                     for frame in start.frames:
                         stream.push_frame(frame)
@@ -100,15 +109,22 @@ async def transcribe(
                     stream.end_input()
                     async with asyncio.timeout(8):
                         await reader
+                if segments and on_turn:
+                    on_turn(" ".join(segments))
+                    segments.clear()
 
 
 async def transcribe_microphone(
     track: rtc.RemoteAudioTrack | rtc.LocalAudioTrack,
     provider: deepgram.STT,
     emit: Callable[[Transcript], None],
+    *,
+    on_turn: Callable[[str], None] | None = None,
 ) -> None:
     """Called with the authorized participant's microphone track by a room job."""
     async with aclosing(
         rtc.AudioStream(track, sample_rate=16000, num_channels=1)
     ) as audio:
-        await transcribe((event.frame async for event in audio), provider, emit)
+        await transcribe(
+            (event.frame async for event in audio), provider, emit, on_turn=on_turn
+        )
