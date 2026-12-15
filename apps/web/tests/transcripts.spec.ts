@@ -1,6 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { decodeCaption, updateCaptions } from "../app/transcripts";
+import {
+	decodeCaption,
+	decodeControl,
+	decodeControlEvent,
+	updateCaptions,
+} from "../app/transcripts";
 
 test("partials replace, final lines survive replays and late updates", () => {
 	const first = { segment: 1, text: "When", final: false, revision: 1 };
@@ -21,6 +26,35 @@ test("partials replace, final lines survive replays and late updates", () => {
 	expect(updateCaptions(lines, repeat)).toEqual([final, repeat]);
 	expect(decodeCaption(new Uint8Array([0xff]))).toBeNull();
 	expect(decodeCaption(new TextEncoder().encode('{"text":"bad"}'))).toBeNull();
+	expect(decodeControl(new TextEncoder().encode('{"type":"interrupt"}'))).toBe(
+		"interrupt",
+	);
+	expect(decodeControl(new TextEncoder().encode('{"interrupted":true}'))).toBe(
+		"interrupt",
+	);
+	expect(decodeControl(new TextEncoder().encode('{"type":"resume"}'))).toBe(
+		"resume",
+	);
+	expect(decodeControl(new Uint8Array([0xff]))).toBeNull();
+	expect(decodeControl(new Uint8Array(5000))).toBeNull();
+	expect(
+		decodeControlEvent(
+			new TextEncoder().encode('{"type":"interrupt","segment":2}'),
+		),
+	).toEqual({ action: "interrupt", segment: 2 });
+	expect(
+		decodeControlEvent(
+			new TextEncoder().encode('{"type":"resume","segment":3}'),
+		),
+	).toEqual({ action: "resume", segment: 3 });
+	expect(
+		decodeControlEvent(
+			new TextEncoder().encode('{"type":"answered","segment":3}'),
+		),
+	).toEqual({ action: "answered", segment: 3 });
+	expect(
+		decodeControl(new TextEncoder().encode('{"type":"answered","segment":1}')),
+	).toBeNull();
 });
 
 test("denied microphone access returns to Start", async ({ page }) => {

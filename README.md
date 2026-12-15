@@ -201,6 +201,19 @@ Run the following in the same Windows environment as D4.
 
 The offline tests check Silero events separately from simulated interruptions. One mock delays the Saturday audio until after playback is cancelled. Only the Sunday clip should reach the source after cancellation. R5 still needs to verify browser playback stops and reconnecting starts a clean session.
 
+## Browser interruption, reset and reconnect (R5)
+
+When an interruption arrives during assistant playback (`TrackMuted`, an interrupt packet on `demo.control.v1` or `demo.reply.v1`, or a new caller segment on `demo.transcript.v1` while speaking), the browser immediately pauses and detaches the `<audio>` element, clears unfinished reply captions, and drops back to **Listening** so stale audio stays stopped until a new reply (`demo.reply.v1`, `TrackUnmuted`, or a new `TrackSubscribed`) resumes playback.
+
+Select **Reset** during an active session (or after a session stops) to clear the transcript, greeting, and reply history, release the microphone, close playback, and disconnect cleanly so **Start** opens a fresh session.
+
+With a fresh empty local LiveKit server and FastAPI running (as in the R4 check above), run the R5 fixture and browser test from the repository root:
+
+```bash
+python apps/web/tests/interrupt_tones.py &
+(cd apps/web && R5_TEST_CODE="$DEMO_ACCESS_CODE" npm test -- tests/reset.spec.ts)
+```
+
 ## Approved opening hours (D6)
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_hours.py -v` from the project root with the voice dependencies installed. The offline check asks two assistants about Saturday, then corrects the question to Sunday. One business is closed on Sunday. The other opens from 11 am to 4 pm.
@@ -209,6 +222,23 @@ For R6, the backend must authorize the session and fetch the approved schedule f
 
 The hours responder supports common English weekday questions (including shorthand like `Hours Sunday?`, plural/possessive weekday forms, curly apostrophes and polite phrasing) and a single opening interval per day in local business time. Use lowercase weekday keys and `None` for confirmed closures. Omit unknown days. Missing facts, ambiguous questions and unsupported requests prompt clarification without inventing business information. This mode uses the approved schedule directly without contacting Gemini. The browser demo still uses its original fixtures. Workspace storage and the joint browser test remain pending.
 
+## Workspace business hours (R6)
+
+To run with separate businesses (`business-a` and `business-b`), set `WORKSPACE_ACCESS_CODES` to a JSON object mapping each workspace ID to its own random ASCII code of at least 32 characters alongside `ASSISTANT_DB` before starting FastAPI.
+
+- Endpoints `/workspaces/{workspace}/hours`, `/workspaces/{workspace}/assistant`, `/workspaces/{workspace}/assistant/preview`, and `/workspaces/{workspace}/room-grants` authorize the bearer token to its single server-side workspace and return `403` when accessing another workspace.
+- Each room grant snapshots and pins that workspace's approved schedule in `room_hours` alongside `room_assistants`; the voice worker can read it via `room_hours(workspace, room, caller)` in `services/api/assistant.py`.
+- In the browser, choose the workspace under **Workspace**, enter its access code, and open **Business hours** to load and save `Unset`, `Open` (`HH:MM`–`HH:MM`), or `Closed` per weekday.
+- For the two-business browser check, start FastAPI with `WORKSPACE_ACCESS_CODES` for `business-a` and `business-b`, set `R6_TEST_CODE_A` and `R6_TEST_CODE_B` in `apps/web`, and run `npm test -- tests/hours.spec.ts`.
+
+## Reviewing test conversations (R7)
+
+Each room grant registers a `test`-mode session bound to its authorized workspace, room, and caller.
+
+- Completing a session via `complete_session(workspace, room, caller, ...)` in `services/api/sessions.py` or `POST /workspaces/{workspace}/sessions/{session_id}/end` records duration, end reason (`hangup`, `silence`, `time_limit`, `provider_failure`, `error`), and outcome (`answered`, `no_speech`, `failed`) once without caller identity, transcripts, instructions, or provider error details.
+- `GET /workspaces/{workspace}/sessions` returns private test records for that workspace only (`403` across workspaces) alongside `live_totals` aggregated strictly from `mode='live'` sessions so test conversations never alter live totals.
+- In the browser, open **Test conversations** and select **Load records** (or run `R7_TEST_CODE_A=... R7_TEST_CODE_B=... npm test -- tests/sessions.spec.ts`).
+
 ## Session completion (D7)
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` from the repository root. Run the local LiveKit check below to verify the worker leaves the room after hangup.
@@ -216,6 +246,23 @@ Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` f
 The demo worker reports a single shutdown reason and elapsed milliseconds to its own LiveKit job after the room tasks and listeners are released. The 30-second demo cap includes connection setup. The standalone dialogue accepts an optional synchronous `on_end` callback for the owning session. The callback receives a frozen `SessionEnd` with a monotonic duration and one of `hangup`, `silence`, `time_limit`, `provider_failure` or `error`. A failing `on_end` callback (`Exception` or `asyncio.CancelledError`) during error or cancellation unwinding is suppressed so it cannot hide the original provider exception or cancellation, while unrelated system exceptions still propagate. An interruption cancels one reply without ending the session. Caller-owned clients, tracks and sources still need to be closed by their owner.
 
 For R7, use one reporting boundary per session. Bind the callback to the backend-authorized workspace and session, and keep test records separate from live totals. The event contains no identity, transcript, instructions or provider error text. This local check does not persist records or verify the two-workspace browser flow.
+
+## Mock browser voice integration (D8)
+
+Run `.\.venv\Scripts\python.exe services/voice-engine/check_voice_integration.py -v` for offline checks, and `.\services\voice-engine\check_browser_voice.ps1` (after building `apps/web`) for the Chrome synthetic-microphone check.
+
+`services/voice-engine/bridge.py` connects the authorized LiveKit microphone to `run_dialogue`, performs a fail-closed `room_assistant` lookup via `ASSISTANT_DB`, publishes `demo.transcript.v1` and `demo.reply.v1` snapshots with independent monotonic revisions (dropping queued stale output from interrupted turns), streams mock synthesized speech over one `assistant-reply` track using an explicit loopback TTS endpoint, and emits one authoritative `SessionEnd` after cleanup. The mock demo uses a 10-second silence timeout while preserving the 30-second `run_dialogue` default.
+
+`services/voice-engine/local_voice_demo.py` registers under `agent_name="local-tone"` to stay compatible with the existing API without modifying it. Do not run `local_demo.py` and `local_voice_demo.py` simultaneously against the same LiveKit server. Mock mode uses dummy `"offline"` credentials and loopback/in-memory transports only.
+
+## Integrated two-workspace flow and shared contracts
+
+To test the integrated R5–R7 + D8 two-workspace voice flow locally (using a disposable `ASSISTANT_DB`, loopback FastAPI + Next.js + LiveKit, synthetic Chrome speech and mock TTS/LLM), run `.\services\voice-engine\check_two_businesses.ps1` after building `apps/web`. Shared contract decisions on `feature/voice-integration` for Ranjeet's review:
+
+- **Worker session ownership (C1):** In `services/api/sessions.py`, `claim_session(workspace, room, caller)` atomically and idempotently claims a pending session (`worker_claimed`, `claimed_at`), `complete_session` records `completed_by` and overwrites competing browser reports once worker-claimed, `_expire_abandoned_sessions` cleans stale pending claims after `ABANDONED_SESSION_TTL = 180`, and `POST /workspaces/{workspace}/sessions/{session_id}/end` is restricted to `mode='test'` while returning HTTP `409 Conflict` (`SessionOwnedError`) if called while the worker owns an active pending session. Regenerated `packages/api-client/schema.d.ts` reflects the `409` response.
+- **Independent pinned versions and approved hours mode (C2):** `assistant` and `business_hours` maintain independent monotonic version counters pinned separately per `(workspace, room, caller)` and validated under a trusted `"reception"` assistant identity. `VOICE_MODE` defaults to `"hours"` (using `HoursConversation` from pinned `room_hours`, returning clarification on missing/empty schedules without inventing hours); `VOICE_MODE="instructions"` preserves D8's explicit instruction mock demo.
+- **Segment-scoped interruption control and playout-gated outcome (C3):** On speech onset, the worker emits `{"type": "interrupt", "segment": N}` on `demo.control.v1`, and emits `{"type": "answered", "segment": N}` only after `answer_turn` completes `Speaker.speak()` playout without cancellation. In `apps/web/app/audio-check.tsx` and `playback.ts`, late `demo.reply.v1` packets or `resume` events from cancelled segments (`segment < minReplySegment`, including higher `revision` values or interruptions before the first reply packet) are rejected, a silent unmounted audio drain keeps WebRTC frames from buffering during `interrupt()` until `resume()`, and browser `outcome: "answered"` requires a valid `demo.control.v1` `"answered"` event after playout completion (never test tones or `final: true` text alone).
+- **Trusted workspace lookup and Next.js forwarding (C4):** Dispatch keeps `RoomAgentDispatch(agent_name="local-tone", metadata=caller)` while `services/api/assistant.py` resolves the workspace server-side via fail-closed `room_workspace(room, caller)`. `apps/web/next.config.ts` forwards `/hours`, `/sessions`, and `/workspaces/:workspace/*` directly to FastAPI.
 
 ## Local LiveKit check
 

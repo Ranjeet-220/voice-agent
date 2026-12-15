@@ -9,8 +9,12 @@ export function createPlayback(
 	analyser.fftSize = 1024;
 	const samples = new Float32Array(analyser.fftSize);
 	let source: MediaStreamAudioSourceNode | undefined;
+	let sourceTrack: MediaStreamTrack | undefined;
+	const drainAudio = output.ownerDocument.createElement("audio");
+	drainAudio.muted = true;
 	let active: MediaStreamTrack | undefined;
 	let speaking = false;
+	let interrupted = false;
 	let lastSound = -Infinity;
 	let closed = false;
 	let attachment = 0;
@@ -19,9 +23,54 @@ export function createPlayback(
 		speaking = value;
 		onSpeaking(value);
 	}
+	function stopDrain() {
+		drainAudio.pause();
+		drainAudio.srcObject = null;
+	}
+	function startDrain(track: MediaStreamTrack) {
+		stopDrain();
+		if (closed || track.readyState === "ended") return;
+		// Keep a detached muted element consuming WebRTC audio so interrupted frames do not buffer until resume.
+		drainAudio.srcObject = new MediaStream([track]);
+		void drainAudio.play().catch(() => {});
+	}
+	function detach(clearSource = true) {
+		attachment++;
+		stopDrain();
+		source?.disconnect();
+		if (clearSource) {
+			source = undefined;
+			sourceTrack = undefined;
+		}
+		output.pause();
+		output.srcObject = null;
+		lastSound = -Infinity;
+		report(false);
+	}
+	async function attach(track: MediaStreamTrack) {
+		const current = attachment;
+		try {
+			const stream = new MediaStream([track]);
+			// Reuse one MediaStreamAudioSourceNode per track across interrupt/resume.
+			if (!source || sourceTrack !== track) {
+				source?.disconnect();
+				source = context.createMediaStreamSource(stream);
+				sourceTrack = track;
+			}
+			source.connect(analyser);
+			output.srcObject = stream;
+			await Promise.all([context.resume(), output.play()]);
+			if (current === attachment) stopDrain();
+			return current === attachment;
+		} catch {
+			if (current === attachment) onFailure();
+			return false;
+		}
+	}
 	const timer = window.setInterval(() => {
 		if (
 			!active ||
+			interrupted ||
 			output.paused ||
 			active.muted ||
 			active.readyState === "ended"
@@ -44,13 +93,8 @@ export function createPlayback(
 		if (track !== active) return;
 		track.removeEventListener("ended", ended);
 		active = undefined;
-		attachment++;
-		source?.disconnect();
-		source = undefined;
-		output.pause();
-		output.srcObject = null;
-		lastSound = -Infinity;
-		report(false);
+		interrupted = false;
+		detach();
 	}
 	return {
 		async play(track: MediaStreamTrack) {
@@ -62,19 +106,27 @@ export function createPlayback(
 			)
 				return;
 			if (active) remove(active);
-			const current = attachment;
 			active = track;
 			track.addEventListener("ended", ended);
-			try {
-				const stream = new MediaStream([track]);
-				source = context.createMediaStreamSource(stream);
-				source.connect(analyser);
-				output.srcObject = stream;
-				await Promise.all([context.resume(), output.play()]);
-				return current === attachment;
-			} catch {
-				if (current === attachment) onFailure();
+			interrupted = false;
+			return attach(track);
+		},
+		interrupt() {
+			if (closed || interrupted) return;
+			interrupted = true;
+			if (active) {
+				detach(false);
+				startDrain(active);
 			}
+		},
+		async resume() {
+			if (closed || !active || !interrupted || active.readyState === "ended")
+				return false;
+			interrupted = false;
+			return attach(active);
+		},
+		isInterrupted() {
+			return interrupted;
 		},
 		remove,
 		close() {
