@@ -72,7 +72,7 @@ R3/R4 follow-up · Dhananjay · DONE · 15 December 2026 · Pinned local room se
 | D4 | Speak the reply | Deepgram TTS streams playable audio for two consecutive turns. | DONE | 2026-12-15 · Mock Deepgram HTTP and two synthetic spoken replies verified on a real local LiveKit track. 18 voice tests, Ruff lint and format, strict mypy, Bandit and pip check passed. Live synthesis untested. Browser playback pending R4. |
 | D5 | Handle interruptions | A new question stops playback. Stale audio never resumes. Silence ends the session cleanly. | DONE | 2026-12-15 · Offline speech onset, interrupted generation, cleared LiveKit queue, Sunday correction and idle exit passed. 21 voice tests, Ruff, strict mypy, Bandit and pip check passed. D5/R5 browser interruption and reconnect pending. No live providers. |
 | D6 | Use approved business facts | Two assistants give different correct Sunday answers and handle unknowns safely. | TODO | — |
-| D7 | Finish and recover | Emit one end event with duration and reason on hangup or provider failure. Release resources. | TODO | — |
+| D7 | Finish and recover | Emit one end event with duration and reason on hangup or provider failure. Release resources. | DONE | 2026-12-15 · Single content-free SessionEnd, worker shutdown reason and listener/room cleanup verified offline and on local LiveKit. 26 voice tests (5 session-end, 4 replay, 8 reply, 4 transcription, 5 synthesis), local LiveKit hangup check, Ruff lint and format, strict mypy, Bandit and pip check passed. D7/R7 persistence and two-workspace flow pending R7. No live providers. |
 
 ### Ranjeet · Application and browser
 

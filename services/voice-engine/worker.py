@@ -7,6 +7,7 @@ from contextlib import aclosing
 
 from captions import publish_captions
 from livekit import agents, rtc
+from session_end import SessionEnd, session_end
 
 AGENT_NAME = "local-tone"
 MIC = rtc.TrackSource.SOURCE_MICROPHONE
@@ -43,6 +44,33 @@ async def respond(room: rtc.Room, microphone: asyncio.Future[rtc.Track]) -> None
 
 
 async def entrypoint(ctx: agents.JobContext, *, captions: bool = False) -> None:
+    try:
+        await _run_job(ctx, captions=captions)
+    except (ExceptionGroup, agents.APIError, OSError, RuntimeError, ValueError):
+        # The worker runtime logs uncaught exceptions, including nested SDK errors.
+        raise RuntimeError("Voice job failed") from None
+
+
+async def _run_job(ctx: agents.JobContext, *, captions: bool) -> None:
+    def shutdown(event: SessionEnd) -> None:
+        # Job-scoped signal only. Never include caller identity or provider details.
+        ctx.shutdown(reason=f"{event.reason} duration_ms={event.duration_ms}")
+
+    async with session_end(shutdown) as finish:
+        if not ctx.job.metadata:
+            finish("error")
+            return
+        deadline = asyncio.timeout(30)
+        try:
+            async with deadline:
+                await _run_room(ctx, captions=captions)
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            finish("time_limit")
+
+
+async def _run_room(ctx: agents.JobContext, *, captions: bool) -> None:
     room = ctx.room
     left = asyncio.Event()
     microphone: asyncio.Future[rtc.Track] = asyncio.get_running_loop().create_future()
@@ -66,25 +94,28 @@ async def entrypoint(ctx: agents.JobContext, *, captions: bool = False) -> None:
 
     room.on("track_subscribed", on_track)
     room.on("participant_disconnected", on_leave)
-    room.on("disconnected", lambda *_: left.set())
+
+    def disconnected(*_: object) -> None:
+        left.set()
+
+    room.on("disconnected", disconnected)
     try:
-        if not ctx.job.metadata:
-            return
         await ctx.connect(auto_subscribe=agents.AutoSubscribe.AUDIO_ONLY)
-        async with asyncio.timeout(30):
-            async with asyncio.TaskGroup() as tasks:
-                response = tasks.create_task(respond(room, microphone))
-                if captions:
-                    delivery = tasks.create_task(
-                        publish_captions(room, ctx.job.metadata, microphone)
-                    )
-                await left.wait()
-                response.cancel()
-                if captions:
-                    delivery.cancel()
+        async with asyncio.TaskGroup() as tasks:
+            response = tasks.create_task(respond(room, microphone))
+            if captions:
+                delivery = tasks.create_task(
+                    publish_captions(room, ctx.job.metadata, microphone)
+                )
+            await left.wait()
+            response.cancel()
+            if captions:
+                delivery.cancel()
     finally:
-        # LiveKit disconnects the job room as part of shutdown.
-        ctx.shutdown()
+        room.off("track_subscribed", on_track)
+        room.off("participant_disconnected", on_leave)
+        room.off("disconnected", disconnected)
+        microphone.cancel()
 
 
 async def demo_entrypoint(ctx: agents.JobContext) -> None:

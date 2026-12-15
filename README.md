@@ -201,6 +201,14 @@ Run the following in the same Windows environment as D4.
 
 The offline tests check Silero events separately from simulated interruptions. One mock delays the Saturday audio until after playback is cancelled. Only the Sunday clip should reach the source after cancellation. R5 still needs to verify browser playback stops and reconnecting starts a clean session.
 
+## Session completion (D7)
+
+Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` from the repository root. Run the local LiveKit check below to verify the worker leaves the room after hangup.
+
+The demo worker reports a single shutdown reason and elapsed milliseconds to its own LiveKit job after the room tasks and listeners are released. The 30-second demo cap includes connection setup. The standalone dialogue accepts an optional synchronous `on_end` callback for the owning session. The callback receives a frozen `SessionEnd` with a monotonic duration and one of `hangup`, `silence`, `time_limit`, `provider_failure` or `error`. An interruption cancels one reply without ending the session. Caller-owned clients, tracks and sources still need to be closed by their owner.
+
+For R7, use one reporting boundary per session. Bind the callback to the backend-authorized workspace and session, and keep test records separate from live totals. The event contains no identity, transcript, instructions or provider error text. This local check does not persist records or verify the two-workspace browser flow.
+
 ## Local LiveKit check
 
 Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.
