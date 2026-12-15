@@ -2,6 +2,148 @@
 
 We’re building an AI receptionist you can talk to in a browser. The first demo will let you ask about opening hours, interrupt the answer and hear the corrected reply.
 
-**Start here:** [AGENTS.md](AGENTS.md) contains the team rules, task list and progress. Open this repository in Codex and say **“Start my next task.”** If Codex asks who you are, reply with Dhananjay or Ranjeet.
+**Start here:** [AGENTS.md](AGENTS.md) contains the team rules, task list and progress. Open this repository in your coding assistant and say **“Start my next task.”** If the assistant asks who you are, reply with Dhananjay or Ranjeet.
 
-This is a fresh project. There is no application to run yet. Add tested setup commands here as the first services become available.
+## Browser microphone, test tone and demo transcript
+
+Use PowerShell, Python 3.11, Node.js 24, Chrome and [LiveKit Server](https://docs.livekit.io/transport/self-hosting/local/) 1.14.0. Run this local demo in place of the standalone API below. Use a fresh shell at the repository root with ports 7880 and 8000 free. Choose a random 32-character or longer ASCII access code in your password manager. Use it only for this demo.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r services/api/requirements.txt -r services/voice-engine/requirements.txt
+$env:DEMO_ACCESS_CODE = Read-Host "Local demo access code" -MaskInput
+$env:LIVEKIT_API_KEY = "locald1"
+$env:LIVEKIT_API_SECRET = [guid]::NewGuid().ToString("N")
+$env:LIVEKIT_KEYS = "locald1: " + $env:LIVEKIT_API_SECRET
+$binary = if (Test-Path .\.venv\server\livekit-server.exe) { ".\.venv\server\livekit-server.exe" } else { "livekit-server" }
+$server = Start-Process $binary -ArgumentList '--bind 127.0.0.1 --node-ip 127.0.0.1' -WindowStyle Hidden -PassThru
+try {
+    Start-Sleep -Seconds 1
+    if ($server.HasExited) { throw "Local LiveKit failed to start" }
+    .\.venv\Scripts\python.exe services/voice-engine/local_demo.py
+} finally {
+    if (!$server.HasExited) { Stop-Process -InputObject $server }
+    Remove-Item Env:LIVEKIT_KEYS, Env:LIVEKIT_API_SECRET, Env:LIVEKIT_API_KEY, Env:DEMO_ACCESS_CODE
+}
+```
+
+Use PowerShell 7.1 or newer for masked input. Wait for the worker and API to start. In a second terminal follow **Local web page** below. Enter the same code in the page, lower your speaker volume, select **Start** and grant microphone access. If blocked, allow microphone access for this site in browser settings and select **Start** again.
+
+After the one-second tone, speak for a few seconds and pause. Silero detects speech locally. A loopback test server supplies scripted text for each detected turn. The panel updates a partial line in place and finishes with “When do you open on Sunday?” regardless of what you say. No paid transcription runs. Select **Stop** to release the microphone, end playback and clear the transcript. The browser also stops after 25 seconds. Use Ctrl+C in both terminals to shut down.
+
+This loopback demo has one workspace. Its access code authorizes a fresh room with a 60-second join token and microphone-only publishing. The signing secret stays on the server. Keep the service local. A shared or deployed version needs user sign-in and organization membership checks.
+
+For a synthetic microphone test, stop the web dev server, leave the demo running and run these commands from `apps/web` in the second terminal. Chrome uses fake audio devices. The tests cover invalid credentials, tone frequency, microphone release, denied permission and duplicate transcript updates. The full speech test requires Windows with a local English speech voice and `pwsh.exe` on PATH.
+
+```powershell
+npm.cmd run build
+$env:DEMO_ACCESS_CODE = Read-Host "Local demo access code" -MaskInput
+try { npm.cmd test } finally { Remove-Item Env:DEMO_ACCESS_CODE }
+```
+
+After API contract changes, run `npm.cmd run generate` from `apps/web` with FastAPI running to refresh the OpenAPI types in `packages/api-client`.
+
+## Local API
+
+In PowerShell from the repository root, use Python 3.11 to create a dedicated environment.
+
+```powershell
+Set-Location services/api
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest -v
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+[GET /health](http://127.0.0.1:8000/health) returns `{"status":"ok"}`. It checks the API process only. No database, provider keys or microphone are needed. Stop the server with Ctrl+C.
+
+## Local web page
+
+Leave FastAPI running. Open a second PowerShell terminal at the repository root with Node.js 24 and npm installed.
+
+```powershell
+Set-Location apps/web
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open [Voice Agent](http://127.0.0.1:3000). The page checks the API on load and when you select **Check again**. Stop FastAPI and retry to see **API offline**. Restart FastAPI and retry to see **API connected**. The Next.js server checks the fixed local endpoint on port 8000 with a 2.5 second timeout.
+
+### Browser tests
+
+With Chrome installed, stop the web development server and keep FastAPI running. From `apps/web`, run `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd run build` and `npm.cmd test`. Playwright starts the built site on port 41327, checks the real connection and simulates a failed request before retrying at phone and desktop widths.
+
+To test with FastAPI stopped, run the following in the same directory.
+
+```powershell
+$env:EXPECT_OFFLINE = "1"
+try { npm.cmd test } finally { Remove-Item Env:EXPECT_OFFLINE }
+```
+
+## Offline audio replay
+
+From the repository root, run the tests with Python 3.11 using only the standard library.
+
+```sh
+python -m unittest discover -s services/voice-engine -v
+```
+
+The test sends a tone, silence and a second tone to an in-memory receiver in 20 ms frames. It runs without network access, credentials, a microphone or speakers. Expect four tests and an `OK` result.
+
+## Offline speech and transcription check
+
+From the repository root in Windows PowerShell with a local English speech voice and Python 3.11, run the following. Skip environment creation if the root environment already exists.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r services/voice-engine/requirements.txt
+.\services\voice-engine\check_transcription.ps1
+```
+
+Expect four passing checks. Windows synthesizes speech in memory. The real [Silero detector](https://docs.livekit.io/agents/logic/turns/vad/) identifies turns, and LiveKit's [Deepgram plugin](https://docs.livekit.io/agents/models/stt/deepgram/) sends speech to a local WebSocket test server. It returns scripted partial and final results. The checks cover silence, two turns, a LiveKit audio track and cancellation. They need no microphone, running LiveKit server or provider account.
+
+The adapter in `services/voice-engine/transcription.py` accepts a microphone track or 16 kHz mono PCM frames. Its callback receives a turn number, text and a final flag. Replace partial text until a segment is final, then retain that segment. A [final segment](https://developers.deepgram.com/docs/understand-endpointing-interim-results) can arrive before Silero ends the turn.
+
+The demo worker sends reliable LiveKit packets on `demo.transcript.v1` only to the authorized caller. Segment numbers advance after each final and revision numbers increase across the session. The browser accepts only agent messages and ignores stale or repeated updates. No transcript history is stored.
+
+The English Nova-3 configuration is unverified against the paid service. Review [Deepgram pricing](https://deepgram.com/pricing) and get approval before a live test. Keep credentials server-side and never log transcripts or audio.
+
+## Offline Gemini Flash reply check
+
+After installing the voice engine requirements into the root Python 3.11 environment, run these commands from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe services/voice-engine/check_replies.py -v
+.\services\voice-engine\check_transcription.ps1
+```
+
+The first command exercises the [Google Gen AI SDK](https://googleapis.github.io/python-genai/) with an in-memory HTTP transport. The simulated provider answers a follow-up about Sunday only when the SDK sends the prior Saturday question and answer. Other tests cover cancellation, session isolation, incomplete replies, rejected requests and blank input.
+
+The second command queues one synthetic clip in LiveKit so that Python scheduling delays cannot insert gaps between speech frames. Silero detects the turn, the local Deepgram fixture supplies partial and final text, and the simulated Gemini endpoint receives one completed question. Neither command requires a provider key.
+
+Run `ruff check services` from the repository root. The Ruff configuration treats `services/api` as an import root. Git checks out web TypeScript and CSS with LF line endings for `npm.cmd run lint`. If an existing Windows checkout still has CRLF files, save those files with LF before running Biome.
+
+Use a separate `Conversation` for each authorized session. `run_dialogue` in `services/voice-engine/dialogue.py` forwards transcript updates immediately and streams reply text after the turn closes. The adapter keeps up to eight completed question and answer pairs in memory. Failed or cancelled turns do not enter the history.
+
+The browser still displays the demo transcript only. Displaying replies is part of R3. Live model behavior, latency and costs are unverified. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and obtain approval before a paid test.
+
+## Local LiveKit check
+
+Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.
+
+```powershell
+python -m pip install -r services/voice-engine/requirements.txt
+$env:LIVEKIT_API_KEY = "locald1"
+$env:LIVEKIT_API_SECRET = [guid]::NewGuid().ToString("N")
+$env:LIVEKIT_KEYS = "locald1: " + $env:LIVEKIT_API_SECRET
+$server = Start-Process livekit-server -ArgumentList '--bind 127.0.0.1 --node-ip 127.0.0.1' -WindowStyle Hidden -PassThru
+try {
+    Start-Sleep -Seconds 1
+    if ($server.HasExited) { throw "Local server failed to start" }
+    python services/voice-engine/check_livekit.py
+} finally {
+    if (!$server.HasExited) { Stop-Process -InputObject $server }
+}
+```
+
+Use a fresh shell and close it afterward to discard the temporary credentials. The check registers a named worker, dispatches it into a unique room and publishes a synthetic 400 Hz microphone track. It verifies the 1 kHz reply and waits for the worker job to end after hangup. No physical audio device or cloud account is needed. The authorized browser test remains a separate D1/R1 checkpoint.

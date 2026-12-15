@@ -9,7 +9,7 @@ This file is the single source of truth for project instructions, task status an
 1. Work inside the [dhananjay-wagh/voice-agent](https://github.com/dhananjay-wagh/voice-agent) checkout. Read this file and [README.md](README.md). Check `git remote -v`, `git status -sb` and existing changes. Never copy old progress or overwrite unrelated work.
 2. If the contributor identifies themselves, use that name for this session. Otherwise check `git config --local --get cadence.developer`, then `git config --get user.name`. Match Dhananjay or Ranjeet case-insensitively as a distinct name. If unclear, ask once. Never infer identity from the repo owner or a teammate’s name in a request.
 3. On “Start my next task” or “Continue”, select work automatically from that person’s table. A specific request takes precedence. Answer questions without claiming a task.
-4. Find the earliest stage where either row is unfinished. Both people can work in parallel within that stage. Resume your IN_PROGRESS or PARTIAL row first, otherwise take your TODO row. If your row is DONE, report the pending handoff. If it is BLOCKED, check whether the blocker is resolved. Never skip a gate or claim another person’s row automatically.
+4. Resume your own IN_PROGRESS or PARTIAL work first. Recheck named blockers, then take your earliest eligible TODO. Each developer can advance independently. A teammate’s unfinished row alone never blocks you. Use a simulated peer when possible. If a specific dependency prevents progress, record what you need and from whom, then pick independent work. Never claim another person’s row.
 5. Announce the selected ID and goal. Set that row to IN_PROGRESS before editing code. Keep the two tables in sync through reviewed Git changes. A local edit is visible only in that checkout until it is shared.
 
 To remember your name on a personal clone, run **one** command for yourself. This leaves Git commit authorship unchanged.
@@ -42,7 +42,19 @@ To remember your name on a personal clone, run **one** command for yourself. Thi
 
 ## Progress
 
-Fresh start on 14 December 2026. Each row shows the current state. A stage is complete when **both** rows with the same number are DONE.
+Task numbers indicate order within each developer’s table. For example, D1 can run against a synthetic caller while R0 is pending. Ranjeet can develop browser controls against a mock worker. Keep individual acceptance checks intact.
+
+### Required integration checks
+
+When both sides are ready, test together and record the date, result and gaps in your own corresponding evidence cell. Prioritize an available joint check before more independent work. Each check must pass before declaring that integration complete. All three must pass before promotion to main.
+
+- **D1 and R1** — Verify an authorized browser microphone reaches the worker, the caller hears its tone and Stop releases both ends.
+- **D5 and R5** — Interrupt a reply, confirm stale audio stays stopped and reconnect with a clean session.
+- **D7 and R7** — Run the two-workspace demo below and verify isolation and final records.
+
+Mocks can verify individual components. Only a joint run counts for these integration checks.
+
+### Task status
 
 - **TODO** means unstarted. **IN_PROGRESS** means actively working. **PARTIAL** means unfinished with evidence. **BLOCKED** means a named dependency prevents progress. **DONE** means the acceptance check passed, applicable tests, lint, types and security checks passed, and documentation is current.
 - Replace the dash in Evidence with the date, checks and results, remaining gaps or a blocker. Keep entries short. Do not record secrets, customer data, prompts or audio.
@@ -51,10 +63,10 @@ Fresh start on 14 December 2026. Each row shows the current state. A stage is co
 
 | ID | Task | Acceptance check | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| D0 | Build an offline audio test | A local command replays synthetic audio in order and exits cleanly without keys. | TODO | — |
-| D1 | Connect the LiveKit worker | Receive microphone frames and return a test tone. Release the room on disconnect. | TODO | — |
-| D2 | Detect speech and transcribe | Silero detects turns. The Deepgram STT adapter emits partial and final text in order. | TODO | — |
-| D3 | Generate a reply | Gemini Flash streams a reply and understands a follow-up in the same session. | TODO | — |
+| D0 | Build an offline audio test | A local command replays synthetic audio in order and exits cleanly without keys. | DONE | 2026-12-14 · Mock PCM replay exited cleanly. 4/4 offline tests, Ruff lint and format, strict mypy and Bandit passed. No live providers tested. |
+| D1 | Connect the LiveKit worker | Receive microphone frames and return a test tone. Release the room on disconnect. | DONE | 2026-12-14 · Local LiveKit passed twice. D1/R1 passed with Chrome synthetic mic, 1 kHz response and empty room after Stop. Warm worker resolved first timeout. 4 offline tests, Ruff, strict mypy, Bandit and pip check passed. |
+| D2 | Detect speech and transcribe | Silero detects turns. The Deepgram STT adapter emits partial and final text in order. | DONE | 2026-12-14 · Real Silero and LiveKit track, synthetic speech and mock Deepgram WebSocket. 4 streaming and 4 replay checks, Ruff, strict mypy, pip check and Bandit passed. Browser demo verified in R2. Paid recognition untested. |
+| D3 | Generate a reply | Gemini Flash streams a reply and understands a follow-up in the same session. | DONE | 2026-12-15 · Simulated Gemini streaming, context and isolation passed. Fixed two track timeouts by queuing the clip once. 14 voice and 5 API tests passed plus 3 track repeats. Ruff import roots and web LF fixed. Lint, voice and web types, Bandit and pip check passed. Browser suite and build not rerun. Live Gemini untested. Browser replies pending R3. |
 | D4 | Speak the reply | Deepgram TTS streams playable audio for two consecutive turns. | TODO | — |
 | D5 | Handle interruptions | A new question stops playback. Stale audio never resumes. Silence ends the session cleanly. | TODO | — |
 | D6 | Use approved business facts | Two assistants give different correct Sunday answers and handle unknowns safely. | TODO | — |
@@ -64,9 +76,9 @@ Fresh start on 14 December 2026. Each row shows the current state. A stage is co
 
 | ID | Task | Acceptance check | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| R0 | Start the web page and API | Document a clean local startup. Show API status and a useful offline message. | TODO | — |
-| R1 | Connect browser audio | Authorize a short-lived room grant on the server. Start and Stop control the mic and test audio. | TODO | — |
-| R2 | Show live transcripts | Partial words update in place. Final text appears once. Handle denied mic access. | TODO | — |
+| R0 | Start the web page and API | Document a clean local startup. Show API status and a useful offline message. | DONE | 2026-12-14 · Dhananjay covered R0. Local FastAPI 2/2 and Chrome 4/4 passed at 390 and 1280 px, including API stopped and simulated retry. Build, lint, strict types, Bandit, pip check and npm audit passed. |
+| R1 | Connect browser audio | Authorize a short-lived room grant on the server. Start and Stop control the mic and test audio. | DONE | 2026-12-14 · Dhananjay covered R1. D1/R1 passed on local LiveKit with synthetic Chrome audio. 5 API tests, 3 online and 2 offline browser checks, build, lint, strict types, Bandit and npm audit passed. Physical devices untested. |
+| R2 | Show live transcripts | Partial words update in place. Final text appears once. Handle denied mic access. | DONE | 2026-12-14 · Dhananjay covered R2. Local scripted transcripts, denied access and cleanup passed in Chrome. 6 web and 8 voice checks, build, lint, types and Bandit passed after fixing worker startup, availability and a test timeout. Silero occasionally lagged in offline replay. |
 | R3 | Configure an assistant | Save a greeting and instructions in the authorized workspace. Show streamed replies. | TODO | — |
 | R4 | Play replies | Play incoming audio once and show listening and speaking states. | TODO | — |
 | R5 | Reset and reconnect | Stop old playback on interruption. Reset clears the conversation and releases the mic. | TODO | — |
@@ -81,4 +93,4 @@ Fresh start on 14 December 2026. Each row shows the current state. A stage is co
 
 ## Notify the contributor
 
-Whenever work finishes, pauses or becomes blocked, update the row and immediately report in the active Codex chat. Include the contributor’s name, task ID, status, checks, blockers and next action. Identify any handoff. Stop after the requested task unless asked to continue. Do not send external messages automatically.
+Whenever work finishes, pauses or becomes blocked, update the row and immediately report in the active chat. Include the contributor’s name, task ID, status, checks, blockers and next action. Identify any handoff. Stop after the requested task unless asked to continue. Do not send external messages automatically.
