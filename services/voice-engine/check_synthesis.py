@@ -4,15 +4,17 @@ import asyncio
 import base64
 import sys
 import unittest
+from collections.abc import Callable
 from contextlib import AsyncExitStack, aclosing
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from demo_replies import DemoReplies
-from dialogue import answer_turn
+from dialogue import answer_turn, run_dialogue
 from livekit import rtc
+from livekit.plugins import deepgram
 from replies import Conversation, ReplyError
 from synthesis import RATE, Speaker, SpeechError
 
@@ -144,6 +146,59 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.speaker.speak(" ")
         self.assertFalse(self.requests)
+
+    async def test_interrupt_before_corrected_transcript(self) -> None:
+        demo = DemoReplies()
+        chat = Conversation(await demo.open(self.stack), instructions="Opening hours")
+        self.release.clear()
+        cleared = asyncio.Event()
+        capture = self.source.capture_frame
+        clear = self.source.clear_queue
+        played = bytearray()
+
+        async def observe(frame: rtc.AudioFrame) -> None:
+            await capture(frame)
+            played.extend(frame.data.cast("B"))
+            self.first_audio.set()
+
+        def stop() -> None:
+            clear()
+            cleared.set()
+
+        async def microphone(
+            *_: object,
+            on_speech: Callable[[bool], None],
+            on_turn: Callable[[str], None],
+        ) -> None:
+            on_speech(True)
+            on_turn("When do you open Saturday?")
+            on_speech(False)
+            await self.first_audio.wait()
+            on_speech(True)
+            # Playback must stop before the correction has a final transcript.
+            await cleared.wait()
+            self.assertEqual(self.source.queued_duration, 0)
+            played.clear()
+            self.release.set()
+            on_turn("And Sunday?")
+            on_speech(False)
+            await asyncio.Event().wait()
+
+        self.enterContext(patch.object(self.source, "capture_frame", observe))
+        self.enterContext(patch.object(self.source, "clear_queue", stop))
+        self.enterContext(patch("dialogue.transcribe_microphone", microphone))
+        async with asyncio.timeout(12):
+            await run_dialogue(
+                Mock(spec=rtc.LocalAudioTrack),
+                Mock(spec=deepgram.STT),
+                chat,
+                lambda _: None,
+                lambda _: None,
+                speaker=self.speaker,
+                silence_seconds=0.2,
+            )
+        self.assertTrue(self.requests == ["We open at nine.", "We open at eleven."])
+        self.assertTrue(played == clips[1] + bytes(-len(clips[1]) % 320))
 
 
 if __name__ == "__main__":

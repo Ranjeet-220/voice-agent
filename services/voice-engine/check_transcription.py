@@ -40,13 +40,16 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_turns_in_order(self) -> None:
         pcm = SILENCE + (speech + SILENCE) * 2
         completed: list[str] = []
+        activity: list[bool] = []
         async with asyncio.timeout(30):
             await transcribe(
                 frames(pcm),
                 self.provider,
                 self.results.append,
                 on_turn=completed.append,
+                on_speech=activity.append,
             )
+        self.assertEqual(activity, [True, False, True, False])
         self.assertTrue(completed == ["When do you open on Sunday?"] * 2)
         self.assertEqual(self.demo.connections, 2)
         self.assertEqual(

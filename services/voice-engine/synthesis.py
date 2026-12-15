@@ -81,4 +81,8 @@ class Speaker:
                 started = True
 
     async def _capture(self, data: bytes) -> None:
+        # A transport can still yield buffered data during cancellation.
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
         await self._source.capture_frame(rtc.AudioFrame(data, RATE, 1, len(data) // 2))

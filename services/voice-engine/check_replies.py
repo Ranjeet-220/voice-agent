@@ -2,9 +2,14 @@
 
 import asyncio
 import unittest
+from collections.abc import Callable
 from contextlib import AsyncExitStack
+from unittest.mock import Mock, patch
 
 from demo_replies import DemoReplies
+from dialogue import run_dialogue
+from livekit import rtc
+from livekit.plugins import deepgram
 from replies import Conversation, ReplyError
 
 
@@ -37,6 +42,75 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue("".join(seen) == "We open at nine.")
         seen.clear()
         await self.session.reply("And Sunday?", seen.append)
+        self.assertTrue("".join(seen) == "We open at eleven.")
+
+    async def test_silence_releases_listener(self) -> None:
+        closed = asyncio.Event()
+
+        async def microphone(*_: object, **kwargs: object) -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        self.enterContext(patch("dialogue.transcribe_microphone", microphone))
+        async with asyncio.timeout(3):
+            await run_dialogue(
+                Mock(spec=rtc.LocalAudioTrack),
+                Mock(spec=deepgram.STT),
+                self.session,
+                lambda _: None,
+                lambda _: None,
+                silence_seconds=0.1,
+            )
+        self.assertTrue(closed.is_set())
+        self.assertFalse(self.demo.histories)
+
+    async def test_interrupt_generation_and_ignore_late_text(self) -> None:
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        seen: list[str] = []
+        original = self.session.reply
+
+        async def reply(question: str, emit: Callable[[str], None]) -> None:
+            if not started.is_set():
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    emit("stale")
+                    return
+            await original(question, emit)
+
+        async def microphone(
+            *_: object,
+            on_speech: Callable[[bool], None],
+            on_turn: Callable[[str], None],
+        ) -> None:
+            on_speech(True)
+            on_turn("When do you open Saturday?")
+            on_speech(False)
+            await started.wait()
+            on_speech(True)
+            await cancelled.wait()
+            # Silence is measured only after the caller finishes speaking.
+            await asyncio.sleep(0.2)
+            on_turn("When do you open on Sunday?")
+            on_speech(False)
+            await asyncio.Event().wait()
+
+        self.enterContext(patch("dialogue.transcribe_microphone", microphone))
+        self.enterContext(patch.object(self.session, "reply", reply))
+        async with asyncio.timeout(5):
+            await run_dialogue(
+                Mock(spec=rtc.LocalAudioTrack),
+                Mock(spec=deepgram.STT),
+                self.session,
+                lambda _: None,
+                seen.append,
+                silence_seconds=0.1,
+            )
         self.assertTrue("".join(seen) == "We open at eleven.")
 
     async def test_sessions_do_not_share_history(self) -> None:
