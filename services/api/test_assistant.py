@@ -5,9 +5,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+import jwt
 from fastapi.testclient import TestClient
 
-from assistant import settings
+from assistant import room_assistant, settings
 from main import app
 
 
@@ -60,6 +61,43 @@ class AssistantTests(TestCase):
                 422,
             )
         self.assertEqual(settings("demo").version, 0)
+
+    def test_rooms_pin_default_and_saved_versions(self) -> None:
+        self.client.headers.update(self.headers)
+
+        def grant() -> tuple[str, str]:
+            body = self.client.post("/room-grants").json()
+            claims = jwt.decode(
+                body["token"], os.environ["LIVEKIT_API_SECRET"], algorithms=["HS256"]
+            )
+            self.assertNotIn("instructions", body)
+            self.assertNotIn("Be brief.", str(claims))
+            return claims["video"]["room"], claims["sub"]
+
+        initial = grant()
+        self.client.put("/assistant", json=self.body).raise_for_status()
+        room, caller = grant()
+        self.client.put(
+            "/assistant", json=self.body | {"instructions": "New"}
+        ).raise_for_status()
+        latest = grant()
+        self.assertEqual(room_assistant("demo", *initial).version, 0)
+        pinned = room_assistant("demo", room, caller)
+        self.assertEqual(pinned.version, 1)
+        self.assertTrue(pinned.instructions == "Be brief.")
+        self.assertEqual(room_assistant("demo", *latest).version, 2)
+        for scope in (
+            ("other", room, caller),
+            ("demo", room, latest[1]),
+            ("demo", latest[0], caller),
+        ):
+            with self.assertRaises(PermissionError):
+                room_assistant(*scope)
+        with (
+            patch("assistant.time.time", return_value=4_000_000_000),
+            self.assertRaises(PermissionError),
+        ):
+            room_assistant("demo", room, caller)
 
     def test_persistence_and_preview(self):
         self.client.headers.update(self.headers)

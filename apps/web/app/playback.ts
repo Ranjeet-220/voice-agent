@@ -13,7 +13,7 @@ export function createPlayback(
 	let speaking = false;
 	let lastSound = -Infinity;
 	let closed = false;
-	const seen = new WeakSet<MediaStreamTrack>();
+	let attachment = 0;
 	function report(value: boolean) {
 		if (speaking === value) return;
 		speaking = value;
@@ -44,6 +44,7 @@ export function createPlayback(
 		if (track !== active) return;
 		track.removeEventListener("ended", ended);
 		active = undefined;
+		attachment++;
 		source?.disconnect();
 		source = undefined;
 		output.pause();
@@ -57,11 +58,11 @@ export function createPlayback(
 				closed ||
 				track.kind !== "audio" ||
 				track.readyState === "ended" ||
-				seen.has(track)
+				track === active
 			)
 				return;
-			seen.add(track);
 			if (active) remove(active);
+			const current = attachment;
 			active = track;
 			track.addEventListener("ended", ended);
 			try {
@@ -70,9 +71,9 @@ export function createPlayback(
 				source.connect(analyser);
 				output.srcObject = stream;
 				await Promise.all([context.resume(), output.play()]);
-				return active === track;
+				return current === attachment;
 			} catch {
-				if (active === track) onFailure();
+				if (current === attachment) onFailure();
 			}
 		},
 		remove,

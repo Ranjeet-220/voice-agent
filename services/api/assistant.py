@@ -4,6 +4,7 @@ import asyncio
 import os
 import secrets
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from contextlib import closing
 from pathlib import Path
@@ -41,9 +42,14 @@ class Assistant(Settings):
     version: int
 
 
+def _database() -> sqlite3.Connection:
+    return sqlite3.connect(
+        os.getenv("ASSISTANT_DB") or Path(__file__).with_name("assistant.sqlite3")
+    )
+
+
 def settings(workspace: str, update: Settings | None = None) -> Assistant:
-    path = os.getenv("ASSISTANT_DB") or Path(__file__).with_name("assistant.sqlite3")
-    with closing(sqlite3.connect(path)) as db, db:
+    with closing(_database()) as db, db:
         db.execute(
             """CREATE TABLE IF NOT EXISTS assistants (
                 workspace TEXT PRIMARY KEY, version INTEGER NOT NULL,
@@ -67,6 +73,55 @@ def settings(workspace: str, update: Settings | None = None) -> Assistant:
             greeting="Hello! How can I help you today?",
             instructions="Be concise and ask for clarification when details are missing.",
         )
+    return Assistant(version=row[0], greeting=row[1], instructions=row[2])
+
+
+def _prepare_rooms(db: sqlite3.Connection) -> None:
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS room_assistants (
+            workspace TEXT NOT NULL, room TEXT NOT NULL, caller TEXT NOT NULL,
+            version INTEGER NOT NULL, greeting TEXT NOT NULL, instructions TEXT NOT NULL,
+            expires_at INTEGER NOT NULL, PRIMARY KEY(workspace, room)
+        )"""
+    )
+
+
+def pin_assistant(workspace: str, room: str, caller: str, snapshot: Assistant) -> None:
+    """Cover the 60-second grant and 30-second demo with a startup margin."""
+    now = int(time.time())
+    with closing(_database()) as db, db:
+        _prepare_rooms(db)
+        db.execute(
+            "DELETE FROM room_assistants WHERE workspace=? AND expires_at<=?",
+            (workspace, now),
+        )
+        db.execute(
+            """INSERT INTO room_assistants
+               (workspace, room, caller, version, greeting, instructions, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                workspace,
+                room,
+                caller,
+                snapshot.version,
+                snapshot.greeting,
+                snapshot.instructions,
+                now + 120,
+            ),
+        )
+
+
+def room_assistant(workspace: str, room: str, caller: str) -> Assistant:
+    """Server-only lookup using the authorized workspace and dispatched identities."""
+    with closing(_database()) as db, db:
+        _prepare_rooms(db)
+        row = db.execute(
+            """SELECT version, greeting, instructions FROM room_assistants
+               WHERE workspace=? AND room=? AND caller=? AND expires_at>?""",
+            (workspace, room, caller, int(time.time())),
+        ).fetchone()
+    if row is None:
+        raise PermissionError("No active assistant for this session")
     return Assistant(version=row[0], greeting=row[1], instructions=row[2])
 
 

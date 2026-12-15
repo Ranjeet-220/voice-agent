@@ -1,6 +1,8 @@
 import os
 import secrets
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -12,11 +14,13 @@ from main import app
 
 class Grants(TestCase):
     def setUp(self) -> None:
+        directory = self.enterContext(TemporaryDirectory())
         self.code = secrets.token_hex(24)
         self.secret = secrets.token_hex(32)
         self.enterContext(
             patch.dict(
                 os.environ,
+                ASSISTANT_DB=str(Path(directory) / "grants.db"),
                 DEMO_ACCESS_CODE=self.code,
                 LIVEKIT_API_KEY="local",
                 LIVEKIT_API_SECRET=self.secret,
