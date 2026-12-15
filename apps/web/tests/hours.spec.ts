@@ -72,7 +72,9 @@ test("two workspaces save separate hours and reject cross-workspace access (mock
 	await workspace.selectOption("business-b");
 	await page.getByText("Business hours").click();
 	await page.getByRole("button", { name: "Load hours" }).click();
-	await expect(page.getByText("Access denied for this workspace.")).toBeVisible();
+	await expect(
+		page.getByText("Access denied for this workspace."),
+	).toBeVisible();
 
 	await access.fill("code-b-for-business-b-32-chars!!");
 	await page.getByText("Business hours").click();
@@ -119,7 +121,9 @@ test("two businesses persist separate hours and reject cross-workspace access", 
 	await workspace.selectOption("business-b");
 	await page.getByText("Business hours").click();
 	await page.getByRole("button", { name: "Load hours" }).click();
-	await expect(page.getByText("Access denied for this workspace.")).toBeVisible();
+	await expect(
+		page.getByText("Access denied for this workspace."),
+	).toBeVisible();
 
 	await access.fill(codeB ?? "");
 	await page.getByText("Business hours").click();

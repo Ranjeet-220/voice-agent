@@ -67,7 +67,11 @@ async def connect_agent(room_name: str) -> rtc.Room:
         .to_jwt()
     )
     room = rtc.Room()
+    joined = asyncio.Event()
+    room.on("participant_connected", lambda *_: joined.set())
     await room.connect(URL, token, options=rtc.RoomOptions(auto_subscribe=False))
+    if not room.remote_participants:
+        await joined.wait()
     return room
 
 
@@ -77,7 +81,7 @@ async def run_first_session(room_name: str) -> None:
         async with aclosing(rtc.AudioSource(48000, 1)) as source:
             track = rtc.LocalAudioTrack.create_audio_track("reply-audio", source)
             await room.local_participant.publish_track(track)
-            await send_tone(source, 0, 50)
+            await send_tone(source, 0, 100)
             await send_json(
                 room,
                 "demo.reply.v1",
@@ -88,23 +92,37 @@ async def run_first_session(room_name: str) -> None:
                     "final": False,
                 },
             )
-            await send_tone(source, 600, 45)
+            await send_tone(source, 600, 75)
             await send_json(room, "demo.control.v1", {"type": "interrupt"})
+            # Delayed packets from the cancelled segment with higher revisions or stale resume must be ignored.
+            await send_json(
+                room,
+                "demo.reply.v1",
+                {
+                    "segment": 1,
+                    "revision": 99,
+                    "text": "Stale Saturday retry.",
+                    "final": True,
+                },
+            )
+            await send_json(room, "demo.control.v1", {"type": "resume", "segment": 1})
             # Stale frames sent after interruption must remain silenced in the browser.
-            await send_tone(source, 600, 35)
-            await send_tone(source, 0, 30)
+            await send_tone(source, 600, 45)
+            await send_tone(source, 0, 60)
+            await source.wait_for_playout()
             await send_json(
                 room,
                 "demo.reply.v1",
                 {
                     "segment": 2,
-                    "revision": 2,
+                    "revision": 100,
                     "text": "We open at eleven on Sunday.",
                     "final": True,
                 },
             )
-            await send_tone(source, 1000, 55)
-            await send_tone(source, 0, 40)
+            await asyncio.sleep(0.2)
+            await send_tone(source, 1000, 120)
+            await send_tone(source, 0, 50)
             await source.wait_for_playout()
     finally:
         await room.disconnect()
@@ -116,18 +134,32 @@ async def run_second_session(room_name: str) -> None:
         async with aclosing(rtc.AudioSource(48000, 1)) as source:
             track = rtc.LocalAudioTrack.create_audio_track("reply-audio", source)
             await room.local_participant.publish_track(track)
-            await send_tone(source, 0, 50)
+            await send_tone(source, 0, 100)
+            # Interruption before the first reply packet must suppress late segment-1 text and stale resume.
+            await send_json(room, "demo.control.v1", {"type": "interrupt", "segment": 1})
             await send_json(
                 room,
                 "demo.reply.v1",
                 {
                     "segment": 1,
-                    "revision": 1,
+                    "revision": 50,
+                    "text": "Pre-reply cancelled text.",
+                    "final": True,
+                },
+            )
+            await send_json(room, "demo.control.v1", {"type": "resume", "segment": 1})
+            await send_json(
+                room,
+                "demo.reply.v1",
+                {
+                    "segment": 2,
+                    "revision": 51,
                     "text": "Fresh session ready.",
                     "final": True,
                 },
             )
-            await send_tone(source, 800, 55)
+            await asyncio.sleep(0.2)
+            await send_tone(source, 800, 90)
             await send_tone(source, 0, 40)
             await source.wait_for_playout()
     finally:

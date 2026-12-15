@@ -9,7 +9,13 @@ from unittest.mock import patch
 import jwt
 from fastapi.testclient import TestClient
 
-from assistant import room_assistant, room_hours, settings
+from assistant import (
+    pin_assistant,
+    room_assistant,
+    room_hours,
+    room_workspace,
+    settings,
+)
 from main import app
 
 
@@ -160,14 +166,14 @@ class AssistantTests(TestCase):
             self.assertEqual(res_b.json()["version"], 1)
 
             self.assertIsNone(
-                self.client.get("/workspaces/business-a/hours", headers=headers_a).json()[
-                    "days"
-                ]["sunday"]
+                self.client.get(
+                    "/workspaces/business-a/hours", headers=headers_a
+                ).json()["days"]["sunday"]
             )
             self.assertEqual(
-                self.client.get("/workspaces/business-b/hours", headers=headers_b).json()[
-                    "days"
-                ]["sunday"],
+                self.client.get(
+                    "/workspaces/business-b/hours", headers=headers_b
+                ).json()["days"]["sunday"],
                 {"opens": "11:00", "closes": "16:00"},
             )
 
@@ -256,3 +262,62 @@ class AssistantTests(TestCase):
                 ).status_code,
                 503,
             )
+
+    def test_room_workspace_lookup_and_independent_versions(self) -> None:
+        code_a = secrets.token_hex(24)
+        code_b = secrets.token_hex(24)
+        with patch.dict(
+            os.environ,
+            WORKSPACE_ACCESS_CODES=json.dumps(
+                {"business-a": code_a, "business-b": code_b}
+            ),
+        ):
+            headers_a = {"Authorization": f"Bearer {code_a}"}
+            headers_b = {"Authorization": f"Bearer {code_b}"}
+            # Advance assistant version twice and hours version once (independent counters).
+            for i in range(2):
+                self.client.put(
+                    "/workspaces/business-a/assistant",
+                    headers=headers_a,
+                    json={"greeting": f"Hi {i}", "instructions": "Be helpful."},
+                ).raise_for_status()
+            self.client.put(
+                "/workspaces/business-a/hours",
+                headers=headers_a,
+                json={"days": {"sunday": None}},
+            ).raise_for_status()
+            self.client.put(
+                "/workspaces/business-b/hours",
+                headers=headers_b,
+                json={"days": {"sunday": {"opens": "11:00", "closes": "16:00"}}},
+            ).raise_for_status()
+
+            grant_a = self.client.post(
+                "/workspaces/business-a/room-grants", headers=headers_a
+            )
+            claims_a = jwt.decode(
+                grant_a.json()["token"],
+                os.environ["LIVEKIT_API_SECRET"],
+                algorithms=["HS256"],
+            )
+            room_a, caller_a = claims_a["video"]["room"], claims_a["sub"]
+
+            self.assertEqual(room_workspace(room_a, caller_a), "business-a")
+            pinned_assistant = room_assistant("business-a", room_a, caller_a)
+            pinned_hours = room_hours("business-a", room_a, caller_a)
+            self.assertEqual(pinned_assistant.version, 2)
+            self.assertEqual(pinned_hours.version, 1)
+
+            for bad in (
+                ("", caller_a),
+                (room_a, ""),
+                (room_a, "wrong"),
+                ("wrong", caller_a),
+            ):
+                with self.assertRaises(PermissionError):
+                    room_workspace(*bad)
+
+            # Ambiguous binding across two workspaces fails closed.
+            pin_assistant("business-b", room_a, caller_a, pinned_assistant)
+            with self.assertRaises(PermissionError):
+                room_workspace(room_a, caller_a)

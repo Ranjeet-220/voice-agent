@@ -152,6 +152,14 @@ button:focus-visible {
 	font-weight: 400;
 	background: white;
 }
+.session-actions {
+	display: flex;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+.session-actions button {
+	flex: 1 1 140px;
+}
 .audio-check button {
 	justify-content: center;
 }
@@ -160,14 +168,6 @@ button:focus-visible {
 }
 .audio-check button.stop {
 	background: #993e2b;
-}
-.session-actions {
-	display: flex;
-	gap: 10px;
-	flex-wrap: wrap;
-}
-.session-actions button {
-	flex: 1 1 140px;
 }
 .audio-check button.reset {
 	background: #e1f2e9;

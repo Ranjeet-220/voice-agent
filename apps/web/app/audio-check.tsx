@@ -17,7 +17,7 @@ import SessionsReview from "./sessions";
 import {
 	type Caption,
 	decodeCaption,
-	decodeControl,
+	decodeControlEvent,
 	updateCaptions,
 } from "./transcripts";
 
@@ -86,6 +86,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 		let playback: ReturnType<typeof createPlayback> | undefined;
 		let mic: LocalAudioTrack | undefined;
 		let lastTranscriptSegment = 0;
+		let lastReplySegment = 0;
+		let minReplySegment = 1;
 		let replyActive = false;
 		let replyRevision = 0;
 		let replyFloor = 0;
@@ -145,13 +147,20 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setMessage(reason);
 			setActive(false);
 		}
-		function interruptReply() {
+		function interruptReply(targetSegment?: number) {
 			const wasPlaying = speakingRef.current || replyActive;
 			playback?.interrupt();
 			speakingRef.current = false;
 			setSpeaking(false);
 			replyActive = false;
 			replyFloor = replyRevision;
+			const blockedSegment = Math.max(
+				lastReplySegment,
+				targetSegment ?? (wasPlaying ? 1 : 0),
+			);
+			if (blockedSegment > 0) {
+				minReplySegment = Math.max(minReplySegment, blockedSegment + 1);
+			}
 			setReplies((previous) => previous.filter((item) => item.final));
 			if (wasPlaying) setMessage("Playback interrupted. Listening…");
 		}
@@ -219,24 +228,44 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					publication.kind !== Track.Kind.Audio
 				)
 					return;
-				void playback?.resume();
+				if (lastReplySegment >= minReplySegment || minReplySegment === 1) {
+					void playback?.resume();
+				}
 			});
 			room.on(RoomEvent.DataReceived, (bytes, sender, _, topic) => {
 				if (controller.signal.aborted || !sender?.isAgent) return;
 				if (topic === "demo.control.v1") {
-					const action = decodeControl(bytes);
-					if (action === "interrupt") interruptReply();
-					else if (action === "resume") void playback?.resume();
+					const event = decodeControlEvent(bytes);
+					if (!event) return;
+					if (event.action === "interrupt") {
+						interruptReply(event.segment);
+					} else if (event.action === "resume") {
+						const valid =
+							event.segment !== undefined
+								? event.segment >= minReplySegment
+								: lastReplySegment >= minReplySegment;
+						if (valid) void playback?.resume();
+					} else if (event.action === "answered") {
+						const valid =
+							event.segment === undefined || event.segment >= minReplySegment;
+						if (valid && !playback?.isInterrupted()) answered = true;
+					}
 					return;
 				}
 				if (topic === "demo.reply.v1") {
-					const action = decodeControl(bytes);
-					if (action === "interrupt") {
-						interruptReply();
+					const event = decodeControlEvent(bytes);
+					if (event?.action === "interrupt") {
+						interruptReply(event.segment);
 						return;
 					}
 					const item = decodeCaption(bytes);
-					if (!item || item.revision <= replyFloor) return;
+					if (
+						!item ||
+						item.revision <= replyFloor ||
+						item.segment < minReplySegment
+					)
+						return;
+					lastReplySegment = Math.max(lastReplySegment, item.segment);
 					replyRevision = Math.max(replyRevision, item.revision);
 					replyActive = !item.final;
 					if (playback?.isInterrupted()) void playback.resume();
@@ -265,7 +294,6 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					return;
 				void playback?.play(track.mediaStreamTrack).then((started) => {
 					if (started && !controller.signal.aborted) {
-						answered = true;
 						setMessage(
 							publication.trackName === "test-tone"
 								? "Test tone received. Speak, then pause to see a sample transcript."

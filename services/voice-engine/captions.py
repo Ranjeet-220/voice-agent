@@ -1,4 +1,4 @@
-"""Deliver demo transcript and reply snapshots to an authorized caller."""
+"""Deliver demo transcript, reply, and control events to an authorized caller."""
 
 import asyncio
 import json
@@ -54,8 +54,9 @@ class TopicSnapshots:
     def invalidate_turn(self, turn_id: int) -> None:
         self._cancelled.add(turn_id)
         if self._pending:
-            kept = deque(item for item in self._pending if item.turn_id != turn_id)
-            self._pending = kept
+            self._pending = deque(
+                item for item in self._pending if item.turn_id != turn_id
+            )
 
     def invalidate_active(self) -> None:
         if self._active_turn:
@@ -65,7 +66,7 @@ class TopicSnapshots:
         cleaned = text.strip()
         if not cleaned or self._closed or turn_id in self._cancelled:
             return
-        if len(self._pending) >= 64:
+        if len(self._pending) >= 256:
             self._pending.popleft()
         self._pending.append(_SnapshotItem(turn_id, segment, cleaned, final))
         self._wakeup.set()
@@ -78,9 +79,7 @@ class TopicSnapshots:
         while True:
             while self._pending:
                 item = self._pending.popleft()
-                if item.turn_id in self._cancelled:
-                    continue
-                if not self._room.isconnected():
+                if item.turn_id in self._cancelled or not self._room.isconnected():
                     continue
                 self._revision += 1
                 packet = json.dumps(
@@ -98,6 +97,57 @@ class TopicSnapshots:
                     reliable=True,
                     destination_identities=[self._caller],
                     topic=self._topic,
+                )
+            if self._closed:
+                return
+            self._wakeup.clear()
+            if not self._pending and not self._closed:
+                await self._wakeup.wait()
+
+
+class ControlPublisher:
+    """Publish turn-scoped control events (`interrupt`, `answered`) on demo.control.v1."""
+
+    def __init__(self, room: rtc.Room, caller: str) -> None:
+        self._room = room
+        self._caller = caller
+        self._pending: deque[str] = deque()
+        self._wakeup = asyncio.Event()
+        self._closed = False
+
+    def send_interrupt(self, segment: int | None = None) -> None:
+        payload: dict[str, object] = {"type": "interrupt"}
+        if segment is not None and segment >= 1:
+            payload["segment"] = segment
+        self._enqueue(payload)
+
+    def send_answered(self, segment: int | None = None) -> None:
+        payload: dict[str, object] = {"type": "answered"}
+        if segment is not None and segment >= 1:
+            payload["segment"] = segment
+        self._enqueue(payload)
+
+    def _enqueue(self, payload: dict[str, object]) -> None:
+        if self._closed:
+            return
+        self._pending.append(json.dumps(payload))
+        self._wakeup.set()
+
+    def close(self) -> None:
+        self._closed = True
+        self._wakeup.set()
+
+    async def run(self) -> None:
+        while True:
+            while self._pending:
+                packet = self._pending.popleft()
+                if not self._room.isconnected():
+                    continue
+                await self._room.local_participant.publish_data(
+                    packet,
+                    reliable=True,
+                    destination_identities=[self._caller],
+                    topic="demo.control.v1",
                 )
             if self._closed:
                 return
@@ -125,12 +175,17 @@ class ReplySnapshotSession:
     def __init__(self, inner: "ReplySession", snapshots: TopicSnapshots) -> None:
         self._inner = inner
         self._snapshots = snapshots
+        self.current_segment = 0
+        self.last_completed_segment = 0
 
-    def invalidate_active(self) -> None:
+    def invalidate_active(self) -> int:
+        segment = self.current_segment
         self._snapshots.invalidate_active()
+        return segment
 
     async def reply(self, question: str, emit: Callable[[str], None]) -> None:
         turn_id, segment = self._snapshots.begin_turn()
+        self.current_segment = segment
         pieces: list[str] = []
         owner = asyncio.current_task()
 
@@ -153,6 +208,7 @@ class ReplySnapshotSession:
             self._snapshots.invalidate_turn(turn_id)
             raise
         self._snapshots.enqueue(turn_id, segment, "".join(pieces), final=True)
+        self.last_completed_segment = segment
 
 
 async def publish_captions(

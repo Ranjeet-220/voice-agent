@@ -38,7 +38,10 @@ export default function SessionsReview({
 			const result = await client.GET("/workspaces/{workspace}/sessions", {
 				params: { path: { workspace } },
 				headers: { Authorization: `Bearer ${access}` },
-				signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+				signal: AbortSignal.any([
+					controller.signal,
+					AbortSignal.timeout(10000),
+				]),
 				cache: "no-store",
 			});
 			if (!result.data) {

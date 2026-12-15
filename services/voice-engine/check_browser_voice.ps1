@@ -9,6 +9,7 @@ $tempDb = Join-Path $env:TEMP ("d8-assistant-" + [guid]::NewGuid().ToString("N")
 
 $env:DEMO_ACCESS_CODE = [guid]::NewGuid().ToString("N") + "abcd"
 $env:ASSISTANT_DB = $tempDb
+$env:VOICE_MODE = "instructions"
 $env:LIVEKIT_API_KEY = "d8local"
 $env:LIVEKIT_API_SECRET = ([guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N"))
 $env:LIVEKIT_KEYS = "d8local: " + $env:LIVEKIT_API_SECRET
@@ -66,10 +67,10 @@ try {
         Pop-Location
     }
 } finally {
-    if ($webProc -and !$webProc.HasExited) { Stop-Process -InputObject $webProc -ErrorAction SilentlyContinue }
-    if ($voiceProc -and !$voiceProc.HasExited) { Stop-Process -InputObject $voiceProc -ErrorAction SilentlyContinue }
-    if ($lkProc -and !$lkProc.HasExited) { Stop-Process -InputObject $lkProc -ErrorAction SilentlyContinue }
+    if ($webProc -and !$webProc.HasExited) { & taskkill /T /F /PID $webProc.Id 2>$null | Out-Null }
+    if ($voiceProc -and !$voiceProc.HasExited) { & taskkill /T /F /PID $voiceProc.Id 2>$null | Out-Null }
+    if ($lkProc -and !$lkProc.HasExited) { & taskkill /T /F /PID $lkProc.Id 2>$null | Out-Null }
     Remove-Item $tempDb, $clip1Path, $clip2Path -ErrorAction SilentlyContinue
-    Remove-Item Env:DEMO_ACCESS_CODE, Env:ASSISTANT_DB, Env:LIVEKIT_API_KEY, Env:LIVEKIT_API_SECRET, Env:LIVEKIT_KEYS, Env:VOICE_WEB_URL, Env:SPEECH_CLIP_1_PATH, Env:SPEECH_CLIP_2_PATH -ErrorAction SilentlyContinue
+    Remove-Item Env:DEMO_ACCESS_CODE, Env:ASSISTANT_DB, Env:VOICE_MODE, Env:LIVEKIT_API_KEY, Env:LIVEKIT_API_SECRET, Env:LIVEKIT_KEYS, Env:VOICE_WEB_URL, Env:SPEECH_CLIP_1_PATH, Env:SPEECH_CLIP_2_PATH -ErrorAction SilentlyContinue
 }
 exit 0

@@ -34,7 +34,9 @@ test("reset clears active connection state, releases microphone, and reconnects"
 	});
 	await page.goto("/");
 	await expect(page.getByRole("heading")).toHaveText("API connected");
-	await page.getByLabel("Local access code").fill("demo-code-placeholder-32-chars!!");
+	await page
+		.getByLabel("Local access code")
+		.fill("demo-code-placeholder-32-chars!!");
 	const start = page.getByRole("button", { name: "Start" });
 	await start.click();
 	await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
@@ -56,7 +58,9 @@ test("reset clears active connection state, releases microphone, and reconnects"
 	if (await page.getByRole("button", { name: "Reset" }).isVisible()) {
 		await page.getByRole("button", { name: "Reset" }).click();
 		await expect(
-			page.getByText("Start to share your microphone and hear a short test tone."),
+			page.getByText(
+				"Start to share your microphone and hear a short test tone.",
+			),
 		).toBeVisible();
 	}
 	await start.click();
@@ -81,6 +85,7 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 			return stream;
 		};
 		const tones: number[] = [];
+		const metered = new WeakSet<MediaStream>();
 		Object.assign(window, { r5Tones: tones });
 		document.addEventListener(
 			"playing",
@@ -88,16 +93,19 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 				const output = event.target;
 				if (
 					!(output instanceof HTMLAudioElement) ||
-					!(output.srcObject instanceof MediaStream)
+					!(output.srcObject instanceof MediaStream) ||
+					metered.has(output.srcObject)
 				)
 					return;
+				const stream = output.srcObject;
+				metered.add(stream);
 				const context = new AudioContext();
 				const meter = context.createAnalyser();
-				context.createMediaStreamSource(output.srcObject).connect(meter);
+				context.createMediaStreamSource(stream).connect(meter);
 				const bins = new Float32Array(meter.frequencyBinCount);
 				let last = 0;
 				const timer = setInterval(() => {
-					if (!output.srcObject) {
+					if (output.srcObject !== stream) {
 						clearInterval(timer);
 						void context.close();
 						return;
@@ -105,7 +113,9 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 					meter.getFloatFrequencyData(bins);
 					const peak = Math.max(...bins);
 					const hz = (bins.indexOf(peak) * context.sampleRate) / meter.fftSize;
-					const tone = [600, 800, 1000].find((value) => Math.abs(value - hz) < 40);
+					const tone = [600, 800, 1000].find(
+						(value) => Math.abs(value - hz) < 40,
+					);
 					if (peak > -50 && tone && tone !== last) {
 						tones.push(tone);
 						last = tone;
@@ -126,6 +136,9 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 	await expect(
 		page.getByRole("region", { name: "Assistant replies" }),
 	).toContainText("We open at eleven on Sunday.", { timeout: 12000 });
+	await expect(
+		page.getByRole("region", { name: "Assistant replies" }),
+	).not.toContainText("Stale Saturday retry.");
 	await expect(state).toHaveText("Assistant speaking", { timeout: 9000 });
 	await expect(state).toHaveText("Listening", { timeout: 9000 });
 	expect(await page.evaluate(() => Reflect.get(window, "r5Tones"))).toEqual([
@@ -152,11 +165,23 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 	await expect(
 		page.getByRole("region", { name: "Assistant replies" }),
 	).not.toContainText("Sunday");
+	await expect(
+		page.getByRole("region", { name: "Assistant replies" }),
+	).not.toContainText("Pre-reply cancelled text.");
 	await expect(state).toHaveText("Assistant speaking", { timeout: 9000 });
 	await expect(state).toHaveText("Listening", { timeout: 9000 });
 	expect(await page.evaluate(() => Reflect.get(window, "r5Tones"))).toEqual([
 		600, 1000, 800,
 	]);
-	await page.getByRole("button", { name: "Stop" }).click();
+	const [endRequest] = await Promise.all([
+		page.waitForRequest(
+			(req) => req.url().includes("/sessions/") && req.url().endsWith("/end"),
+		),
+		page.getByRole("button", { name: "Stop" }).click(),
+	]);
+	expect(endRequest.postDataJSON()).toMatchObject({
+		reason: "hangup",
+		outcome: "no_speech",
+	});
 	await expect(state).toHaveCount(0);
 });

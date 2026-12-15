@@ -9,6 +9,9 @@ export function createPlayback(
 	analyser.fftSize = 1024;
 	const samples = new Float32Array(analyser.fftSize);
 	let source: MediaStreamAudioSourceNode | undefined;
+	let sourceTrack: MediaStreamTrack | undefined;
+	const drainAudio = output.ownerDocument.createElement("audio");
+	drainAudio.muted = true;
 	let active: MediaStreamTrack | undefined;
 	let speaking = false;
 	let interrupted = false;
@@ -20,10 +23,25 @@ export function createPlayback(
 		speaking = value;
 		onSpeaking(value);
 	}
-	function detach() {
+	function stopDrain() {
+		drainAudio.pause();
+		drainAudio.srcObject = null;
+	}
+	function startDrain(track: MediaStreamTrack) {
+		stopDrain();
+		if (closed || track.readyState === "ended") return;
+		// Keep a detached muted element consuming WebRTC audio so interrupted frames do not buffer until resume.
+		drainAudio.srcObject = new MediaStream([track]);
+		void drainAudio.play().catch(() => {});
+	}
+	function detach(clearSource = true) {
 		attachment++;
+		stopDrain();
 		source?.disconnect();
-		source = undefined;
+		if (clearSource) {
+			source = undefined;
+			sourceTrack = undefined;
+		}
 		output.pause();
 		output.srcObject = null;
 		lastSound = -Infinity;
@@ -33,10 +51,16 @@ export function createPlayback(
 		const current = attachment;
 		try {
 			const stream = new MediaStream([track]);
-			source = context.createMediaStreamSource(stream);
+			// Reuse one MediaStreamAudioSourceNode per track across interrupt/resume.
+			if (!source || sourceTrack !== track) {
+				source?.disconnect();
+				source = context.createMediaStreamSource(stream);
+				sourceTrack = track;
+			}
 			source.connect(analyser);
 			output.srcObject = stream;
 			await Promise.all([context.resume(), output.play()]);
+			if (current === attachment) stopDrain();
 			return current === attachment;
 		} catch {
 			if (current === attachment) onFailure();
@@ -90,7 +114,10 @@ export function createPlayback(
 		interrupt() {
 			if (closed || interrupted) return;
 			interrupted = true;
-			if (active) detach();
+			if (active) {
+				detach(false);
+				startDrain(active);
+			}
 		},
 		async resume() {
 			if (closed || !active || !interrupted || active.readyState === "ended")

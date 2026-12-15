@@ -228,11 +228,11 @@ class MockTTS:
         self,
         *,
         frequencies: tuple[int, ...] = (600, 1000),
-        duration_seconds: float = 2.5,
+        durations: tuple[float, ...] = (2.5, 1.2),
         chunk_delay: float = 0.02,
     ) -> None:
         self._frequencies = frequencies
-        self._duration_seconds = duration_seconds
+        self._durations = durations
         self._chunk_delay = chunk_delay
         self.requests: list[str] = []
         self.first_chunk_sent = asyncio.Event()
@@ -274,7 +274,8 @@ class MockTTS:
         self.requests.append(payload["text"])
         index = len(self.requests) - 1
         hz = self._frequencies[min(index, len(self._frequencies) - 1)]
-        pcm = _pcm_tone(hz, self._duration_seconds)
+        duration = self._durations[min(index, len(self._durations) - 1)]
+        pcm = _pcm_tone(hz, duration)
         response = web.StreamResponse(
             headers={"Content-Type": f"audio/l16;rate={RATE}"}
         )
@@ -310,14 +311,14 @@ async def open_mock_voice(
     instructions: str,
     turns: Sequence[MockSpeechTurn] = DEFAULT_STT_TURNS,
     frequencies: tuple[int, ...] = (600, 1000),
-    tts_duration: float = 2.5,
+    tts_durations: tuple[float, ...] = (2.5, 1.2),
     tts_chunk_delay: float = 0.02,
 ) -> MockVoiceSuite:
     mock_stt = MockSTT(turns)
     mock_llm = MockLLM()
     mock_tts = MockTTS(
         frequencies=frequencies,
-        duration_seconds=tts_duration,
+        durations=tts_durations,
         chunk_delay=tts_chunk_delay,
     )
     stt = await mock_stt.open(stack)

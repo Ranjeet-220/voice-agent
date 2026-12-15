@@ -255,6 +255,34 @@ def pin_hours(workspace: str, room: str, caller: str, snapshot: BusinessHours) -
         )
 
 
+def room_workspace(room: str, caller: str) -> str:
+    """Server-only workspace lookup from trusted room and caller identities."""
+    if not room or not caller:
+        raise PermissionError("Missing session identity")
+    now = int(time.time())
+    with closing(_database()) as db, db:
+        _prepare_rooms(db)
+        _prepare_room_hours(db)
+        assistant_rows = db.execute(
+            """SELECT DISTINCT workspace FROM room_assistants
+               WHERE room=? AND caller=? AND expires_at>?""",
+            (room, caller, now),
+        ).fetchall()
+        hours_rows = db.execute(
+            """SELECT DISTINCT workspace FROM room_hours
+               WHERE room=? AND caller=? AND expires_at>?""",
+            (room, caller, now),
+        ).fetchall()
+    if len(assistant_rows) != 1:
+        raise PermissionError("No active workspace for this session")
+    workspace = str(assistant_rows[0][0])
+    if not WORKSPACE_PATTERN.fullmatch(workspace):
+        raise PermissionError("Invalid workspace binding")
+    if hours_rows and (len(hours_rows) != 1 or str(hours_rows[0][0]) != workspace):
+        raise PermissionError("Ambiguous workspace binding")
+    return workspace
+
+
 def room_assistant(workspace: str, room: str, caller: str) -> Assistant:
     """Server-only lookup using the authorized workspace and dispatched identities."""
     with closing(_database()) as db, db:

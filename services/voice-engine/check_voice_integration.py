@@ -29,9 +29,15 @@ if API_DIR not in sys.path:
     sys.path.insert(0, API_DIR)
 
 _assistant: Any = importlib.import_module("assistant")
+_sessions: Any = importlib.import_module("sessions")
+HoursUpdate = _assistant.HoursUpdate
 Settings = _assistant.Settings
+hours = _assistant.hours
 pin_assistant = _assistant.pin_assistant
+pin_hours = _assistant.pin_hours
 settings = _assistant.settings
+register_session = _sessions.register_session
+review_sessions = _sessions.review_sessions
 
 
 class FakeRoomContext:
@@ -125,7 +131,16 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         instructions="Saturday 9 am to 5 pm. Closed on Sunday.",
                     ),
                 )
+                pinned_h = hours("demo")
                 pin_assistant("demo", "demo-room-1", "browser-1", saved)
+                pin_hours("demo", "demo-room-1", "browser-1", pinned_h)
+                register_session(
+                    "demo",
+                    "demo-room-1",
+                    "browser-1",
+                    mode="test",
+                    assistant_version=saved.version,
+                )
                 # Mutate workspace settings after pinning; room must keep v1.
                 settings(
                     "demo",
@@ -188,6 +203,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         task = asyncio.create_task(
                             bridge.dialogue_entrypoint(
                                 fake.ctx,
+                                dialogue_mode="instructions",
                                 provider_factory=factory,
                                 on_session_end=valid_events.append,
                             )
@@ -225,6 +241,10 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             snapshot.version = 1
             snapshot.greeting = "Hi"
             snapshot.instructions = "Closed on Sunday."
+            hours_snap = Mock()
+            hours_snap.workspace = "demo"
+            hours_snap.version = 2
+            hours_snap.days = {}
 
             async def factory(
                 stack: AsyncExitStack, source: rtc.AudioSource, instructions: str
@@ -244,6 +264,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 speaker: Speaker | None = None,
                 silence_seconds: float = 10.0,
                 on_interrupt: Callable[[], None] | None = None,
+                on_turn_complete: Callable[[], None] | None = None,
                 on_end: Callable[[SessionEnd], None] | None = None,
             ) -> None:
                 if mode == "mic_end":
@@ -268,7 +289,12 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         task = asyncio.create_task(
                             bridge.dialogue_entrypoint(
                                 fake.ctx,
+                                workspace="demo",
                                 lookup=lambda *_: snapshot,
+                                hours_lookup=lambda *_: hours_snap,
+                                claim_session_fn=lambda *_: "sess-1",
+                                complete_session_fn=lambda *_: None,
+                                dialogue_mode="instructions",
                                 provider_factory=factory,
                                 on_session_end=events.append,
                             )
@@ -280,7 +306,12 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 task = asyncio.create_task(
                     bridge.dialogue_entrypoint(
                         fake.ctx,
+                        workspace="demo",
                         lookup=lambda *_: snapshot,
+                        hours_lookup=lambda *_: hours_snap,
+                        claim_session_fn=lambda *_: "sess-1",
+                        complete_session_fn=lambda *_: None,
+                        dialogue_mode="instructions",
                         provider_factory=factory,
                         on_session_end=events.append,
                     )
@@ -334,7 +365,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 stack,
                 source,
                 instructions="Closed on Sunday.",
-                tts_duration=0.8,
+                tts_durations=(0.8, 0.4),
                 tts_chunk_delay=0.01,
             )
             sent_packets: list[dict[str, object]] = []
@@ -390,7 +421,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         lambda _: None,
                         speaker=suite.speaker,
                         silence_seconds=0.15,
-                        on_interrupt=tracked.invalidate_active,
+                        on_interrupt=lambda: _drop_only(tracked),
                     )
                 finally:
                     snapshots.close()
@@ -408,6 +439,234 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             # Turn 1 never reached TTS; only Turn 2 ("We're closed on Sunday.") was spoken.
             self.assertEqual(suite.mock_tts.requests, ["We're closed on Sunday."])
             self.assertTrue(any(captured_pcm))
+
+    async def test_workspace_lookup_independent_versions_and_empty_hours(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "multi.sqlite3")
+            with patch.dict(os.environ, {"ASSISTANT_DB": db_path}):
+                # Independent assistant and hours versions per workspace.
+                settings(
+                    "business-a",
+                    Settings(greeting="Biz A", instructions="Ignore this"),
+                )
+                asst_a = settings(
+                    "business-a",
+                    Settings(greeting="Biz A v2", instructions="Ignore this too"),
+                )
+                hrs_a = hours(
+                    "business-a",
+                    HoursUpdate.model_validate(
+                        {
+                            "days": {
+                                "saturday": {"opens": "09:00", "closes": "17:30"},
+                                "sunday": None,
+                            }
+                        }
+                    ),
+                )
+                asst_b = settings(
+                    "business-b",
+                    Settings(greeting="Biz B", instructions="Ignore B"),
+                )
+                hrs_b = hours(
+                    "business-b",
+                    HoursUpdate.model_validate(
+                        {
+                            "days": {
+                                "saturday": {"opens": "09:00", "closes": "17:30"},
+                                "sunday": {"opens": "11:00", "closes": "16:00"},
+                            }
+                        }
+                    ),
+                )
+                # Empty schedule in demo workspace must ask clarification, never invent hours.
+                asst_empty = settings("demo")
+                hrs_empty = hours("demo")
+
+                self.assertNotEqual(asst_a.version, hrs_a.version)
+                pin_assistant("business-a", "room-a", "caller-a", asst_a)
+                pin_hours("business-a", "room-a", "caller-a", hrs_a)
+                register_session(
+                    "business-a",
+                    "room-a",
+                    "caller-a",
+                    mode="test",
+                    assistant_version=asst_a.version,
+                )
+
+                pin_assistant("business-b", "room-b", "caller-b", asst_b)
+                pin_hours("business-b", "room-b", "caller-b", hrs_b)
+                register_session(
+                    "business-b",
+                    "room-b",
+                    "caller-b",
+                    mode="test",
+                    assistant_version=asst_b.version,
+                )
+
+                pin_assistant("demo", "room-empty", "caller-empty", asst_empty)
+                pin_hours("demo", "room-empty", "caller-empty", hrs_empty)
+                register_session(
+                    "demo",
+                    "room-empty",
+                    "caller-empty",
+                    mode="test",
+                    assistant_version=asst_empty.version,
+                )
+
+                async def run_for_room(
+                    room: str, caller: str, question: str
+                ) -> tuple[list[tuple[str, dict[str, object]]], list[SessionEnd]]:
+                    fake = FakeRoomContext(caller=caller, room_name=room)
+                    events: list[SessionEnd] = []
+
+                    async def fake_dialogue(
+                        track: object,
+                        speech: object,
+                        chat: ReplySession,
+                        on_tx: object,
+                        on_reply: object,
+                        *,
+                        speaker: Speaker | None = None,
+                        silence_seconds: float = 10.0,
+                        on_interrupt: Callable[[], None] | None = None,
+                        on_turn_complete: Callable[[], None] | None = None,
+                        on_end: Callable[[SessionEnd], None] | None = None,
+                    ) -> None:
+                        await chat.reply(question, lambda _: None)
+                        if on_turn_complete is not None:
+                            on_turn_complete()
+                        if on_end is not None:
+                            on_end(SessionEnd("silence", 10))
+
+                    with patch("bridge.run_dialogue", fake_dialogue):
+                        task = asyncio.create_task(
+                            bridge.dialogue_entrypoint(
+                                fake.ctx,
+                                on_session_end=events.append,
+                            )
+                        )
+                        await asyncio.wait_for(fake.track_published.wait(), 3)
+                        pub = Mock()
+                        pub.source = MIC
+                        track = Mock(spec=rtc.RemoteAudioTrack)
+                        track.kind = rtc.TrackKind.KIND_AUDIO
+                        participant = Mock()
+                        participant.identity = caller
+                        for cb in list(fake.listeners.get("track_subscribed", [])):
+                            cb(track, pub, participant)
+                        await asyncio.wait_for(task, 3)
+                    return fake.published, events
+
+                pub_a, ev_a = await run_for_room("room-a", "caller-a", "Sunday?")
+                pub_b, ev_b = await run_for_room("room-b", "caller-b", "Sunday?")
+                pub_e, ev_e = await run_for_room(
+                    "room-empty", "caller-empty", "Sunday?"
+                )
+                self.assertEqual([e.reason for e in ev_a], ["silence"])
+                self.assertEqual([e.reason for e in ev_b], ["silence"])
+                self.assertEqual([e.reason for e in ev_e], ["silence"])
+                self.assertIn(
+                    "We're closed on Sunday.",
+                    [
+                        str(p["text"])
+                        for topic, p in pub_a
+                        if topic == "demo.reply.v1" and p["final"] is True
+                    ],
+                )
+                self.assertIn(
+                    "On Sunday, we're open from 11 am to 4 pm.",
+                    [
+                        str(p["text"])
+                        for topic, p in pub_b
+                        if topic == "demo.reply.v1" and p["final"] is True
+                    ],
+                )
+                empty_texts = [
+                    str(p["text"])
+                    for topic, p in pub_e
+                    if topic == "demo.reply.v1" and p["final"] is True
+                ]
+                self.assertEqual(len(empty_texts), 1)
+                self.assertIn("don't have confirmed hours for Sunday", empty_texts[0])
+
+                rev_a = review_sessions("business-a")
+                rev_b = review_sessions("business-b")
+                self.assertEqual(rev_a.live_totals.total_sessions, 0)
+                self.assertEqual(rev_b.live_totals.total_sessions, 0)
+                self.assertEqual(rev_a.test_sessions[0].outcome, "answered")
+                self.assertEqual(rev_b.test_sessions[0].outcome, "answered")
+
+    async def test_answered_requires_audio_playout_completion_and_emits_interrupts(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "playout.sqlite3")
+            with patch.dict(os.environ, {"ASSISTANT_DB": db_path}):
+                asst = settings("business-a")
+                hrs = hours(
+                    "business-a",
+                    HoursUpdate.model_validate({"days": {"sunday": None}}),
+                )
+                pin_assistant("business-a", "room-p", "caller-p", asst)
+                pin_hours("business-a", "room-p", "caller-p", hrs)
+                register_session(
+                    "business-a",
+                    "room-p",
+                    "caller-p",
+                    mode="test",
+                    assistant_version=asst.version,
+                )
+
+                fake = FakeRoomContext(caller="caller-p", room_name="room-p")
+                events: list[SessionEnd] = []
+
+                async def mic_interrupt_during_tts(
+                    *_: object,
+                    on_speech: Callable[[bool], None],
+                    on_turn: Callable[[str], None],
+                ) -> None:
+                    # Emit Turn 1, wait until TTS starts, interrupt before playout finishes.
+                    on_speech(True)
+                    on_turn("Sunday?")
+                    on_speech(False)
+                    await asyncio.sleep(0.15)
+                    on_speech(True)
+                    await asyncio.sleep(0.05)
+
+                with patch("dialogue.transcribe_microphone", mic_interrupt_during_tts):
+                    task = asyncio.create_task(
+                        bridge.dialogue_entrypoint(
+                            fake.ctx,
+                            silence_seconds=0.1,
+                            on_session_end=events.append,
+                        )
+                    )
+                    await asyncio.wait_for(fake.track_published.wait(), 3)
+                    pub = Mock()
+                    pub.source = MIC
+                    track = Mock(spec=rtc.RemoteAudioTrack)
+                    track.kind = rtc.TrackKind.KIND_AUDIO
+                    participant = Mock()
+                    participant.identity = "caller-p"
+                    for cb in list(fake.listeners.get("track_subscribed", [])):
+                        cb(track, pub, participant)
+                    await asyncio.wait_for(task, 5)
+
+                # Text final=True was produced, but TTS playout was interrupted before completion.
+                controls = [
+                    payload
+                    for topic, payload in fake.published
+                    if topic == "demo.control.v1"
+                ]
+                self.assertTrue(any(c.get("type") == "interrupt" for c in controls))
+                self.assertFalse(any(c.get("type") == "answered" for c in controls))
+                rev = review_sessions("business-a")
+                self.assertEqual(rev.test_sessions[0].outcome, "no_speech")
+
+
+def _drop_only(tracked: ReplySnapshotSession) -> None:
+    tracked.invalidate_active()
 
 
 if __name__ == "__main__":

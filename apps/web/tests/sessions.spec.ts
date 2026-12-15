@@ -92,7 +92,9 @@ test("test conversations display privately per workspace and exclude live totals
 	await workspace.selectOption("business-b");
 	await page.getByText("Test conversations").click();
 	await page.getByRole("button", { name: "Load records" }).click();
-	await expect(page.getByText("Access denied for this workspace.")).toBeVisible();
+	await expect(
+		page.getByText("Access denied for this workspace."),
+	).toBeVisible();
 
 	await access.fill("code-b-for-business-b-32-chars!!");
 	await page.getByText("Test conversations").click();
@@ -129,7 +131,9 @@ test("test conversations reject wrong workspace on local API", async ({
 	await workspace.selectOption("business-b");
 	await page.getByText("Test conversations").click();
 	await page.getByRole("button", { name: "Load records" }).click();
-	await expect(page.getByText("Access denied for this workspace.")).toBeVisible();
+	await expect(
+		page.getByText("Access denied for this workspace."),
+	).toBeVisible();
 
 	await access.fill(codeB ?? "");
 	await page.getByText("Test conversations").click();

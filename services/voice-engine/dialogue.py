@@ -51,6 +51,7 @@ async def run_dialogue(
     speaker: Speaker | None = None,
     silence_seconds: float = 30.0,
     on_interrupt: Callable[[], None] | None = None,
+    on_turn_complete: Callable[[], None] | None = None,
     on_end: Callable[[SessionEnd], None] | None = None,
 ) -> None:
     """Interrupt at speech onset. Count silence only while waiting for a caller."""
@@ -84,6 +85,12 @@ async def run_dialogue(
         if response is task:
             response = None
             update_idle()
+        if (
+            not task.cancelled()
+            and task.exception() is None
+            and on_turn_complete is not None
+        ):
+            on_turn_complete()
 
     async with session_end(on_end) as finish, asyncio.TaskGroup() as tasks:
 
