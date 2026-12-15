@@ -201,6 +201,14 @@ Run the following in the same Windows environment as D4.
 
 The offline tests check Silero events separately from simulated interruptions. One mock delays the Saturday audio until after playback is cancelled. Only the Sunday clip should reach the source after cancellation. R5 still needs to verify browser playback stops and reconnecting starts a clean session.
 
+## Approved opening hours (D6)
+
+Run `.\.venv\Scripts\python.exe services/voice-engine/check_hours.py -v` from the project root with the voice dependencies installed. The offline check asks two assistants about Saturday, then corrects the question to Sunday. One business is closed on Sunday. The other opens from 11 am to 4 pm.
+
+For R6, the backend must authorize the session and fetch the approved schedule for that organization, assistant and published version. Use the trusted session scope and the separately scoped schedule to construct `HoursConversation` in `services/voice-engine/business_hours.py`. Pass it as the conversation to `run_dialogue`. A mismatch fails before answering. Each session keeps its original schedule even when the source data changes. Never take the scope or hours from caller speech.
+
+The hours responder supports common English weekday questions and a single opening interval per day in local business time. Use lowercase weekday keys and `None` for confirmed closures. Omit unknown days. Missing facts, ambiguous questions and unsupported requests prompt clarification. This mode uses the approved schedule directly without contacting Gemini. The browser demo still uses its original fixtures. Workspace storage and the joint browser test remain pending.
+
 ## Session completion (D7)
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` from the repository root. Run the local LiveKit check below to verify the worker leaves the room after hangup.
