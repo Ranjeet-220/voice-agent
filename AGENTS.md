@@ -93,4 +93,4 @@ Mocks can verify individual components. Only a joint run counts for these integr
 
 ## Notify the contributor
 
-Whenever work finishes, pauses or becomes blocked, update the row and immediately report in the active Codex chat. Include the contributor’s name, task ID, status, checks, blockers and next action. Identify any handoff. Stop after the requested task unless asked to continue. Do not send external messages automatically.
+Whenever work finishes, pauses or becomes blocked, update the row and immediately report in the active chat. Include the contributor’s name, task ID, status, checks, blockers and next action. Identify any handoff. Stop after the requested task unless asked to continue. Do not send external messages automatically.

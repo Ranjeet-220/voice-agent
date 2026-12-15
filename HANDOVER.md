@@ -1,6 +1,6 @@
 # Voice Agent · New chat handover
 
-**Open the folder named `dhananjay-voice-agent` in Codex.** Its Git remote should be [dhananjay-wagh/voice-agent](https://github.com/dhananjay-wagh/voice-agent). The parent folder and the sibling `voice-agent` checkout contain earlier projects. Leave them untouched.
+**Open the folder named `dhananjay-voice-agent` in your coding assistant.** Its Git remote should be [dhananjay-wagh/voice-agent](https://github.com/dhananjay-wagh/voice-agent). The parent folder and the sibling `voice-agent` checkout contain earlier projects. Leave them untouched.
 
 ## Paste this into the next chat
 
@@ -23,4 +23,4 @@ The demo should let a caller interrupt a Saturday-hours answer to ask about Sund
 - **Dhananjay · D0** — Build a Python test in `services/voice-engine/` that replays synthetic audio in order and exits cleanly without credentials.
 - **Ranjeet · R0** — Start a minimal Next.js page and FastAPI service. Show whether the API is reachable and document how to run both locally.
 
-This clone already identifies Dhananjay. Ranjeet can set his name in his own clone using the [one-time setup](AGENTS.md#start-work). Completion notices appear in the active Codex chat. Neither developer receives automatic messages from the other’s computer.
+This clone already identifies Dhananjay. Ranjeet can set his name in his own clone using the [one-time setup](AGENTS.md#start-work). Completion notices appear in the active chat. Neither developer receives automatic messages from the other’s computer.
