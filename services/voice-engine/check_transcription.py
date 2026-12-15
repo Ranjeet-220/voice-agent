@@ -63,6 +63,12 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_livekit_audio_track_to_reply(self) -> None:
+        # Queue the whole clip in one native call. Scheduling a Python callback
+        # per 20 ms can underrun the real-time source on slower event loops.
+        pcm = SILENCE + speech + SILENCE
+        samples = len(pcm) // 2
+        # LiveKit delivers 10 ms blocks at 16 kHz.
+        clip_ms = ((samples + 159) // 160) * 10
         finished = asyncio.Event()
         replies: list[str] = []
         demo = DemoReplies()
@@ -75,7 +81,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         async with (
             asyncio.timeout(60),
             AsyncExitStack() as stack,
-            aclosing(rtc.AudioSource(16000, 1)) as source,
+            aclosing(rtc.AudioSource(16000, 1, queue_size_ms=clip_ms)) as source,
             asyncio.TaskGroup() as tasks,
         ):
             session = Conversation(await demo.open(stack), instructions="Sunday 11 am.")
@@ -83,8 +89,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
             task = tasks.create_task(
                 run_dialogue(track, self.provider, session, self.results.append, emit)
             )
-            async for frame in frames(SILENCE + speech + SILENCE):
-                await source.capture_frame(frame)
+            await source.capture_frame(rtc.AudioFrame(pcm, 16000, 1, samples))
             await finished.wait()
             task.cancel()
         self.assertEqual([item.final for item in self.results], [False, False, True])

@@ -74,6 +74,9 @@ class DemoSpeech:
                         await send("When do you open on Sunday?", True)
                     if kind == "CloseStream":
                         break
+        except ConnectionResetError:
+            # A caller can hang up while a scripted partial is pending.
+            return socket
         finally:
             await socket.close()
             self.closed.set()

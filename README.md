@@ -119,7 +119,9 @@ After installing the voice engine requirements into the root Python 3.11 environ
 
 The first command exercises the [Google Gen AI SDK](https://googleapis.github.io/python-genai/) with an in-memory HTTP transport. The simulated provider answers a follow-up about Sunday only when the SDK sends the prior Saturday question and answer. Other tests cover cancellation, session isolation, incomplete replies, rejected requests and blank input.
 
-The second command includes a synthetic LiveKit track check. Silero detects the turn, the local Deepgram fixture supplies partial and final text, and the simulated Gemini endpoint receives one completed question. Neither command requires a provider key.
+The second command queues one synthetic clip in LiveKit so that Python scheduling delays cannot insert gaps between speech frames. Silero detects the turn, the local Deepgram fixture supplies partial and final text, and the simulated Gemini endpoint receives one completed question. Neither command requires a provider key.
+
+Run `ruff check services` from the repository root. The Ruff configuration treats `services/api` as an import root. Git checks out web TypeScript and CSS with LF line endings for `npm.cmd run lint`. If an existing Windows checkout still has CRLF files, save those files with LF before running Biome.
 
 Use a separate `Conversation` for each authorized session. `run_dialogue` in `services/voice-engine/dialogue.py` forwards transcript updates immediately and streams reply text after the turn closes. The adapter keeps up to eight completed question and answer pairs in memory. Failed or cancelled turns do not enter the history.
 
