@@ -159,6 +159,21 @@ button:focus-visible {
 .audio-check button.stop {
 	background: #993e2b;
 }
+.session-actions {
+	display: flex;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+.session-actions button {
+	flex: 1 1 140px;
+}
+.audio-check button.reset {
+	background: #e1f2e9;
+	color: #163e34;
+}
+.audio-check button.reset:hover {
+	background: #cfe8da;
+}
 .audio-check p {
 	font-size: 14px;
 	font-weight: 400;

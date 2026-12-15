@@ -5,6 +5,26 @@ export type Caption = {
 	final: boolean;
 };
 
+export type ControlAction = "interrupt" | "resume";
+
+export function decodeControl(bytes: Uint8Array): ControlAction | null {
+	if (bytes.length > 4096) return null;
+	try {
+		const item = JSON.parse(
+			new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+		);
+		if (item?.type === "interrupt" || item?.interrupted === true) {
+			return "interrupt";
+		}
+		if (item?.type === "resume") {
+			return "resume";
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
 export function decodeCaption(bytes: Uint8Array): Caption | null {
 	if (bytes.length > 15000) return null;
 	try {

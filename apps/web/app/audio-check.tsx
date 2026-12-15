@@ -12,7 +12,12 @@ import { useEffect, useRef, useState } from "react";
 import type { paths } from "../../../packages/api-client/schema";
 import AssistantEditor from "./assistant";
 import { createPlayback } from "./playback";
-import { type Caption, decodeCaption, updateCaptions } from "./transcripts";
+import {
+	type Caption,
+	decodeCaption,
+	decodeControl,
+	updateCaptions,
+} from "./transcripts";
 
 const client = createClient<paths>();
 const initial = "Start to share your microphone and hear a short test tone.";
@@ -28,6 +33,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 	const access = useRef<HTMLInputElement>(null);
 	const audio = useRef<HTMLAudioElement>(null);
 	const current = useRef<null | ((reason: string) => void)>(null);
+	const pendingDisconnect = useRef<Promise<void>>(Promise.resolve());
+	const speakingRef = useRef(false);
 	useEffect(() => {
 		const cleanup = () => current.current?.("Audio stopped.");
 		window.addEventListener("pagehide", cleanup);
@@ -36,6 +43,20 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			cleanup();
 		};
 	}, []);
+
+	function resetSession() {
+		if (current.current) {
+			current.current("Conversation reset. Microphone off.");
+			return;
+		}
+		setLines([]);
+		setReplies([]);
+		setGreeting("");
+		setListening(false);
+		setSpeaking(false);
+		speakingRef.current = false;
+		setMessage(initial);
+	}
 
 	async function start() {
 		if (current.current) return;
@@ -50,6 +71,10 @@ export default function AudioCheck({ online }: { online: boolean }) {
 		const controller = new AbortController();
 		let playback: ReturnType<typeof createPlayback> | undefined;
 		let mic: LocalAudioTrack | undefined;
+		let lastTranscriptSegment = 0;
+		let replyActive = false;
+		let replyRevision = 0;
+		let replyFloor = 0;
 		const timer = setTimeout(() => stop("Test ended. Microphone off."), 25000);
 		function stop(reason: string) {
 			if (current.current !== stop) return;
@@ -61,21 +86,44 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setGreeting("");
 			mic?.stop();
 			playback?.close();
+			speakingRef.current = false;
 			setListening(false);
 			setSpeaking(false);
 			room.removeAllListeners();
-			void room.disconnect();
+			pendingDisconnect.current = room.disconnect().catch(() => {});
 			setMessage(reason);
 			setActive(false);
 		}
+		function interruptReply() {
+			const wasPlaying = speakingRef.current || replyActive;
+			playback?.interrupt();
+			speakingRef.current = false;
+			setSpeaking(false);
+			replyActive = false;
+			replyFloor = replyRevision;
+			setReplies((previous) => previous.filter((item) => item.final));
+			if (wasPlaying) setMessage("Playback interrupted. Listening…");
+		}
 		current.current = stop;
 		setLines([]);
+		setReplies([]);
+		setGreeting("");
+		setListening(false);
+		setSpeaking(false);
+		speakingRef.current = false;
 		setActive(true);
 		setMessage("Connecting to the local audio server…");
 		try {
+			await pendingDisconnect.current;
+			if (controller.signal.aborted) return;
 			if (!output) throw new Error();
-			playback = createPlayback(output, setSpeaking, () =>
-				stop("Allow audio playback and try again."),
+			playback = createPlayback(
+				output,
+				(value) => {
+					speakingRef.current = value;
+					setSpeaking(value);
+				},
+				() => stop("Allow audio playback and try again."),
 			);
 			const { data, response } = await client.POST("/room-grants", {
 				headers: { Authorization: `Bearer ${code}` },
@@ -95,16 +143,58 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			room.on(RoomEvent.Disconnected, () =>
 				stop("Disconnected. Microphone off."),
 			);
-			room.on(RoomEvent.DataReceived, (bytes, sender, _, topic) => {
+			room.on(RoomEvent.TrackMuted, (publication, participant) => {
 				if (
 					controller.signal.aborted ||
-					!sender?.isAgent ||
-					(topic !== "demo.transcript.v1" && topic !== "demo.reply.v1")
+					!participant.isAgent ||
+					publication.kind !== Track.Kind.Audio
 				)
 					return;
-				const item = decodeCaption(bytes);
-				const update = topic === "demo.reply.v1" ? setReplies : setLines;
-				if (item) update((lines) => updateCaptions(lines, item));
+				interruptReply();
+			});
+			room.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+				if (
+					controller.signal.aborted ||
+					!participant.isAgent ||
+					publication.kind !== Track.Kind.Audio
+				)
+					return;
+				void playback?.resume();
+			});
+			room.on(RoomEvent.DataReceived, (bytes, sender, _, topic) => {
+				if (controller.signal.aborted || !sender?.isAgent) return;
+				if (topic === "demo.control.v1") {
+					const action = decodeControl(bytes);
+					if (action === "interrupt") interruptReply();
+					else if (action === "resume") void playback?.resume();
+					return;
+				}
+				if (topic === "demo.reply.v1") {
+					const action = decodeControl(bytes);
+					if (action === "interrupt") {
+						interruptReply();
+						return;
+					}
+					const item = decodeCaption(bytes);
+					if (!item || item.revision <= replyFloor) return;
+					replyRevision = Math.max(replyRevision, item.revision);
+					replyActive = !item.final;
+					if (playback?.isInterrupted()) void playback.resume();
+					setReplies((lines) => updateCaptions(lines, item));
+					return;
+				}
+				if (topic === "demo.transcript.v1") {
+					const item = decodeCaption(bytes);
+					if (!item) return;
+					if (
+						(speakingRef.current || replyActive) &&
+						item.segment > lastTranscriptSegment
+					) {
+						interruptReply();
+					}
+					lastTranscriptSegment = Math.max(lastTranscriptSegment, item.segment);
+					setLines((lines) => updateCaptions(lines, item));
+				}
 			});
 			room.on(RoomEvent.TrackSubscribed, (track, publication, sender) => {
 				if (
@@ -122,9 +212,10 @@ export default function AudioCheck({ online }: { online: boolean }) {
 						);
 				});
 			});
-			room.on(RoomEvent.TrackUnsubscribed, (track) =>
-				playback?.remove(track.mediaStreamTrack),
-			);
+			room.on(RoomEvent.TrackUnsubscribed, (track, _publication, sender) => {
+				if (!sender.isAgent || track.kind !== Track.Kind.Audio) return;
+				playback?.remove(track.mediaStreamTrack);
+			});
 			setMessage("Allow microphone access to continue.");
 			mic = await createLocalAudioTrack();
 			if (controller.signal.aborted) {
@@ -164,17 +255,29 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				placeholder="Enter your demo code"
 			/>
 			{active ? (
-				<button
-					type="button"
-					className="stop"
-					onClick={() => current.current?.("Audio stopped. Microphone off.")}
-				>
-					Stop
-				</button>
+				<div className="session-actions">
+					<button
+						type="button"
+						className="stop"
+						onClick={() => current.current?.("Audio stopped. Microphone off.")}
+					>
+						Stop
+					</button>
+					<button type="button" className="reset" onClick={resetSession}>
+						Reset
+					</button>
+				</div>
 			) : (
-				<button type="button" disabled={!online} onClick={start}>
-					Start
-				</button>
+				<div className="session-actions">
+					<button type="button" disabled={!online} onClick={start}>
+						Start
+					</button>
+					{message !== initial && (
+						<button type="button" className="reset" onClick={resetSession}>
+							Reset
+						</button>
+					)}
+				</div>
 			)}
 			{active && (listening || speaking) && (
 				<div

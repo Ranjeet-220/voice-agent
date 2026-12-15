@@ -47,6 +47,77 @@ test("duplicate subscriptions are ignored and a detached track can play again", 
 	});
 });
 
+test("interruption detaches playback immediately and keeps stale audio stopped until resume", async ({
+	page,
+}) => {
+	await page.addScriptTag({
+		content: `window.makePlayback = ${createPlayback.toString()};`,
+	});
+	const result = await page.evaluate(async () => {
+		const make: typeof createPlayback = Reflect.get(window, "makePlayback");
+		const context = new AudioContext();
+		const destination = context.createMediaStreamDestination();
+		const [track] = destination.stream.getAudioTracks();
+		const audio = document.createElement("audio");
+		const states: boolean[] = [];
+		let calls = 0;
+		let failures = 0;
+		let rejectInitial: () => void = () => {};
+		audio.play = async () => {
+			if (++calls === 1) {
+				await new Promise<void>((_, reject) => {
+					rejectInitial = () => reject(new Error("interrupted"));
+				});
+			}
+		};
+		const player = make(
+			audio,
+			(speaking) => states.push(speaking),
+			() => failures++,
+		);
+		const first = player.play(track);
+		const attachedBeforeInterrupt = audio.srcObject !== null;
+		player.interrupt();
+		const detachedOnInterrupt = audio.srcObject === null;
+		const interruptedState = player.isInterrupted();
+		rejectInitial();
+		await first;
+		await player.play(track);
+		const stayedStoppedOnDuplicatePlay =
+			audio.srcObject === null && player.isInterrupted();
+		const resumed = await player.resume();
+		const reattachedOnResume =
+			audio.srcObject !== null && !player.isInterrupted();
+		player.close();
+		track.stop();
+		await context.close();
+		return {
+			calls,
+			failures,
+			states,
+			attachedBeforeInterrupt,
+			detachedOnInterrupt,
+			interruptedState,
+			stayedStoppedOnDuplicatePlay,
+			resumed,
+			reattachedOnResume,
+			detachedAfterClose: audio.srcObject === null,
+		};
+	});
+	expect(result).toEqual({
+		calls: 2,
+		failures: 0,
+		states: [],
+		attachedBeforeInterrupt: true,
+		detachedOnInterrupt: true,
+		interruptedState: true,
+		stayedStoppedOnDuplicatePlay: true,
+		resumed: true,
+		reattachedOnResume: true,
+		detachedAfterClose: true,
+	});
+});
+
 test("two replies on one agent track play once and stop cleanly", async ({
 	page,
 }) => {
