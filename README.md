@@ -4,6 +4,50 @@ We’re building an AI receptionist you can talk to in a browser. The first demo
 
 **Start here:** [AGENTS.md](AGENTS.md) contains the team rules, task list and progress. Open this repository in your coding assistant and say **“Start my next task.”** If the assistant asks who you are, reply with Dhananjay or Ranjeet.
 
+## Assistant settings and streamed preview
+
+Use the local API and web setup below. Before starting Uvicorn, set `DEMO_ACCESS_CODE` to a random ASCII value of at least 32 characters. In PowerShell use `$env:DEMO_ACCESS_CODE = Read-Host "Local demo access code" -MaskInput`. In Bash use `read -rsp 'Local demo access code: ' DEMO_ACCESS_CODE && export DEMO_ACCESS_CODE`. No LiveKit or model credentials are needed for preview.
+
+1. Enter that code in **Local access code**, open **Assistant settings** and select **Load settings**.
+2. Edit the greeting (up to 300 characters) and instructions (up to 2,000). Select **Save changes**. Reload and load settings again to verify persistence.
+3. Select **Preview reply**. The greeting appears first, followed by a scripted reply about Sunday hours. The script does not interpret instructions. Changing the access code clears the editor.
+
+FastAPI stores the current version for the single demo workspace in `services/api/assistant.sqlite3`. Set `ASSISTANT_DB` to choose another local path. Keep this file private. Use synthetic settings only. Changing the access code rotates access to the same workspace. Each room grant includes its starting greeting and version. Instructions stay out of room tokens and grants.
+
+For the browser test, start the API with a disposable database path and a temporary access code. Set `R3_TEST_CODE` in the web test terminal to that same code. Run `npm run build` and `npm test -- tests/assistant.spec.ts` from `apps/web`. This test replaces the settings in the test workspace.
+
+## Browser reply playback
+
+After the microphone connects, **Listening** changes to **Assistant speaking** when the agent track carries sound. This includes test tones. Short gaps under 280 ms keep the speaking indicator steady. Stop clears the player and releases the microphone. Only agent audio is played. The meter reads samples in memory and has no speaker output.
+
+### Two-turn local playback check
+
+Use a dedicated empty LiveKit server on loopback with no other workers or users. Install the API requirements and `livekit==1.2.1` in a Python environment. Build the web app with `npm ci` and `npm run build` in `apps/web`. The following Bash commands use that environment from the repository root with `livekit-server` on PATH. Run in a fresh subshell.
+
+```bash
+(
+set -e
+export LIVEKIT_API_KEY=r4local
+export LIVEKIT_API_SECRET=$(python -c 'import secrets; print(secrets.token_hex(32))')
+export DEMO_ACCESS_CODE=$(python -c 'import secrets; print(secrets.token_hex(20))')
+LIVEKIT_KEYS="r4local: $LIVEKIT_API_SECRET" livekit-server --bind 127.0.0.1 --node-ip 127.0.0.1 &
+server=$!
+python -m uvicorn main:app --app-dir services/api --host 127.0.0.1 --port 8000 --no-access-log &
+api_pid=$!
+trap 'kill "$server" "$api_pid" 2>/dev/null || true' EXIT
+sleep 2
+python apps/web/tests/two_tones.py &
+fixture=$!
+unset LIVEKIT_API_SECRET LIVEKIT_API_KEY
+sleep 2
+kill -0 "$fixture" "$server" "$api_pid"
+(cd apps/web && R4_TEST_CODE="$DEMO_ACCESS_CODE" npm test -- tests/playback.spec.ts)
+wait "$fixture"
+)
+```
+
+The simulated agent cannot subscribe to the microphone. It sends 600 Hz and 1,000 Hz tones on one track. Chrome uses a fake microphone and muted speakers. The test checks both frequencies, a single playback start, two speaking intervals and cleanup. This does not verify speech synthesis or physical speakers.
+
 ## Browser microphone, test tone and demo transcript
 
 Use PowerShell, Python 3.11, Node.js 24, Chrome and [LiveKit Server](https://docs.livekit.io/transport/self-hosting/local/) 1.14.0. Run this local demo in place of the standalone API below. Use a fresh shell at the repository root with ports 7880 and 8000 free. Choose a random 32-character or longer ASCII access code in your password manager. Use it only for this demo.
@@ -125,7 +169,7 @@ Run `ruff check services` from the repository root. The Ruff configuration treat
 
 Use a separate `Conversation` for each authorized session. `run_dialogue` in `services/voice-engine/dialogue.py` forwards transcript updates immediately and streams reply text after the turn closes. The adapter keeps up to eight completed question and answer pairs in memory. Failed or cancelled turns do not enter the history.
 
-The browser still displays the demo transcript only. Displaying replies is part of R3. Live model behavior, latency and costs are unverified. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and obtain approval before a paid test.
+The demo worker currently sends transcripts only. The browser can render agent reply snapshots on the proposed `demo.reply.v1` topic using the existing caption fields and independent revision numbers. Coordinate the topic and server-side instructions handoff with the voice worker before live integration. Live model behavior, latency and costs are unverified. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and obtain approval before a paid test.
 
 ## Offline spoken replies (D4)
 

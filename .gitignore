@@ -21,3 +21,4 @@ transcripts/
 *.mp3
 *.pcm
 *.webm
+/services/api/assistant.sqlite3*

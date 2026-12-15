@@ -1,19 +1,20 @@
 """Local API for the single demo workspace."""
 
 import os
-import secrets
 from datetime import timedelta
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Response
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import FastAPI, HTTPException, Response
 from livekit import api
 from livekit.protocol.agent_dispatch import RoomAgentDispatch
 from livekit.protocol.room import RoomConfiguration
 from pydantic import BaseModel
 
+from assistant import Workspace, router, settings
+
 app = FastAPI(title="Voice Agent")
+app.include_router(router)
 
 
 class Health(BaseModel):
@@ -28,20 +29,20 @@ def health(response: Response) -> Health:
 
 class RoomGrant(BaseModel):
     token: str
+    greeting: str
+    version: int
 
 
 @app.post("/room-grants", responses={401: {}, 503: {}})
 def room_grant(
     response: Response,
-    auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())],
+    workspace: Workspace,
 ) -> RoomGrant:
-    access = os.getenv("DEMO_ACCESS_CODE", "")
     key = os.getenv("LIVEKIT_API_KEY")
     secret = os.getenv("LIVEKIT_API_SECRET", "")
-    if len(access) < 32 or not key or len(secret) < 32:
+    if not key or len(secret) < 32:
         raise HTTPException(503, "Local audio is not configured")
-    if not secrets.compare_digest(auth.credentials.encode(), access.encode()):
-        raise HTTPException(401, "Invalid access code")
+    snapshot = settings(workspace)
 
     # This credential authorizes only the local demo workspace.
     caller = f"browser-{uuid4().hex}"
@@ -62,4 +63,4 @@ def room_grant(
         .to_jwt()
     )
     response.headers["Cache-Control"] = "no-store"
-    return RoomGrant(token=token)
+    return RoomGrant(token=token, greeting=snapshot.greeting, version=snapshot.version)
