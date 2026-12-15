@@ -5,7 +5,13 @@ import type { components, paths } from "../../../packages/api-client/schema";
 const client = createClient<paths>();
 type Assistant = components["schemas"]["Assistant"];
 
-export default function AssistantEditor({ code }: { code: () => string }) {
+export default function AssistantEditor({
+	code,
+	workspace,
+}: {
+	code: () => string;
+	workspace: string;
+}) {
 	const [saved, setSaved] = useState<Assistant>();
 	const [greeting, setGreeting] = useState("");
 	const [instructions, setInstructions] = useState("");
@@ -27,6 +33,7 @@ export default function AssistantEditor({ code }: { code: () => string }) {
 		const controller = new AbortController();
 		current.current = controller;
 		const options = {
+			params: { path: { workspace } },
 			headers: { Authorization: `Bearer ${access}` },
 			signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
 			cache: "no-store" as const,
@@ -36,10 +43,13 @@ export default function AssistantEditor({ code }: { code: () => string }) {
 		setPreview("");
 		try {
 			if (action === "preview") {
-				const result = await client.POST("/assistant/preview", {
-					...options,
-					parseAs: "stream",
-				});
+				const result = await client.POST(
+					"/workspaces/{workspace}/assistant/preview",
+					{
+						...options,
+						parseAs: "stream",
+					},
+				);
 				if (!result.response.ok || !result.response.body) throw new Error();
 				const reader = result.response.body
 					.pipeThrough(new TextDecoderStream())
@@ -53,8 +63,8 @@ export default function AssistantEditor({ code }: { code: () => string }) {
 			}
 			const result =
 				action === "load"
-					? await client.GET("/assistant", options)
-					: await client.PUT("/assistant", {
+					? await client.GET("/workspaces/{workspace}/assistant", options)
+					: await client.PUT("/workspaces/{workspace}/assistant", {
 							...options,
 							body: { greeting, instructions },
 						});
@@ -62,9 +72,11 @@ export default function AssistantEditor({ code }: { code: () => string }) {
 				setMessage(
 					result.response.status === 401
 						? "Check your local access code."
-						: result.response.status === 422
-							? "Enter a greeting and instructions."
-							: "Assistant unavailable. Check the local API and access configuration.",
+						: result.response.status === 403
+							? "Access denied for this workspace."
+							: result.response.status === 422
+								? "Enter a greeting and instructions."
+								: "Assistant unavailable. Check the local API and access configuration.",
 				);
 				return;
 			}

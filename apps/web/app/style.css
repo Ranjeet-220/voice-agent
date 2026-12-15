@@ -141,7 +141,8 @@ button:focus-visible {
 	display: grid;
 	gap: 12px;
 }
-.audio-check input {
+.audio-check input,
+.audio-check select {
 	width: 100%;
 	min-width: 0;
 	padding: 13px;
@@ -149,6 +150,7 @@ button:focus-visible {
 	border-radius: 10px;
 	font: inherit;
 	font-weight: 400;
+	background: white;
 }
 .audio-check button {
 	justify-content: center;
@@ -248,6 +250,47 @@ button:focus-visible {
 }
 .assistant .actions button:last-child {
 	background: #e1f2e9;
+	color: #163e34;
+}
+.hours-list {
+	display: grid;
+	gap: 10px;
+}
+.hours-row {
+	display: grid;
+	gap: 8px;
+	padding: 10px 12px;
+	background: #f7faf8;
+	border: 1px solid #e1ebe5;
+	border-radius: 10px;
+}
+.hours-row label {
+	font-weight: 600;
+	color: #163e34;
+}
+.hours-times {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+}
+.sessions-panel,
+.sessions-list {
+	display: grid;
+	gap: 10px;
+	margin-top: 12px;
+}
+.totals-box,
+.session-item {
+	display: grid;
+	gap: 4px;
+	padding: 12px;
+	background: #f7faf8;
+	border: 1px solid #e1ebe5;
+	border-radius: 10px;
+}
+.session-item span {
+	font-weight: 600;
 	color: #163e34;
 }
 

@@ -9,9 +9,11 @@ import {
 } from "livekit-client";
 import createClient from "openapi-fetch";
 import { useEffect, useRef, useState } from "react";
-import type { paths } from "../../../packages/api-client/schema";
+import type { components, paths } from "../../../packages/api-client/schema";
 import AssistantEditor from "./assistant";
+import HoursEditor from "./hours";
 import { createPlayback } from "./playback";
+import SessionsReview from "./sessions";
 import {
 	type Caption,
 	decodeCaption,
@@ -21,7 +23,11 @@ import {
 
 const client = createClient<paths>();
 const initial = "Start to share your microphone and hear a short test tone.";
+type SessionReason = components["schemas"]["SessionEndRequest"]["reason"];
+type SessionOutcome = components["schemas"]["SessionEndRequest"]["outcome"];
+
 export default function AudioCheck({ online }: { online: boolean }) {
+	const [workspace, setWorkspace] = useState("demo");
 	const [active, setActive] = useState(false);
 	const [speaking, setSpeaking] = useState(false);
 	const [listening, setListening] = useState(false);
@@ -32,11 +38,18 @@ export default function AudioCheck({ online }: { online: boolean }) {
 	const [message, setMessage] = useState(initial);
 	const access = useRef<HTMLInputElement>(null);
 	const audio = useRef<HTMLAudioElement>(null);
-	const current = useRef<null | ((reason: string) => void)>(null);
 	const pendingDisconnect = useRef<Promise<void>>(Promise.resolve());
 	const speakingRef = useRef(false);
+	const current = useRef<
+		| null
+		| ((
+				reason: string,
+				endReason?: SessionReason,
+				endOutcome?: SessionOutcome,
+		  ) => void)
+	>(null);
 	useEffect(() => {
-		const cleanup = () => current.current?.("Audio stopped.");
+		const cleanup = () => current.current?.("Audio stopped.", "hangup");
 		window.addEventListener("pagehide", cleanup);
 		return () => {
 			window.removeEventListener("pagehide", cleanup);
@@ -66,6 +79,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			access.current?.focus();
 			return;
 		}
+		const targetWorkspace = workspace;
 		const room = new Room();
 		const output = audio.current;
 		const controller = new AbortController();
@@ -75,12 +89,49 @@ export default function AudioCheck({ online }: { online: boolean }) {
 		let replyActive = false;
 		let replyRevision = 0;
 		let replyFloor = 0;
-		const timer = setTimeout(() => stop("Test ended. Microphone off."), 25000);
-		function stop(reason: string) {
+		let sessionId: string | undefined;
+		const startedAt = performance.now();
+		let answered = false;
+		const timer = setTimeout(
+			() => stop("Test ended. Microphone off.", "time_limit"),
+			25000,
+		);
+		function stop(
+			reason: string,
+			endReason: SessionReason = "hangup",
+			endOutcome?: SessionOutcome,
+		) {
 			if (current.current !== stop) return;
 			current.current = null;
 			clearTimeout(timer);
 			controller.abort();
+			const endingSessionId = sessionId;
+			sessionId = undefined;
+			if (endingSessionId) {
+				const durationMs = Math.max(
+					0,
+					Math.round(performance.now() - startedAt),
+				);
+				const outcome: SessionOutcome =
+					endOutcome ?? (answered ? "answered" : "no_speech");
+				void client
+					.POST("/workspaces/{workspace}/sessions/{session_id}/end", {
+						params: {
+							path: {
+								workspace: targetWorkspace,
+								session_id: endingSessionId,
+							},
+						},
+						headers: { Authorization: `Bearer ${code}` },
+						body: {
+							reason: endReason,
+							outcome,
+							duration_ms: durationMs,
+						},
+						cache: "no-store",
+					})
+					.catch(() => {});
+			}
 			setLines([]);
 			setReplies([]);
 			setGreeting("");
@@ -123,25 +174,34 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					speakingRef.current = value;
 					setSpeaking(value);
 				},
-				() => stop("Allow audio playback and try again."),
+				() => stop("Allow audio playback and try again.", "error", "failed"),
 			);
-			const { data, response } = await client.POST("/room-grants", {
-				headers: { Authorization: `Bearer ${code}` },
-				signal: controller.signal,
-				cache: "no-store",
-			});
+			const { data, response } = await client.POST(
+				"/workspaces/{workspace}/room-grants",
+				{
+					params: { path: { workspace: targetWorkspace } },
+					headers: { Authorization: `Bearer ${code}` },
+					signal: controller.signal,
+					cache: "no-store",
+				},
+			);
 			if (controller.signal.aborted) return;
 			if (!data) {
 				stop(
 					response.status === 401
 						? "Check your local access code."
-						: "Local audio is unavailable. Check the API configuration.",
+						: response.status === 403
+							? "Access denied for this workspace."
+							: "Local audio is unavailable. Check the API configuration.",
+					"error",
+					"failed",
 				);
 				return;
 			}
+			sessionId = data.session_id;
 			setGreeting(data.greeting);
 			room.on(RoomEvent.Disconnected, () =>
-				stop("Disconnected. Microphone off."),
+				stop("Disconnected. Microphone off.", "hangup"),
 			);
 			room.on(RoomEvent.TrackMuted, (publication, participant) => {
 				if (
@@ -204,12 +264,14 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				)
 					return;
 				void playback?.play(track.mediaStreamTrack).then((started) => {
-					if (started && !controller.signal.aborted)
+					if (started && !controller.signal.aborted) {
+						answered = true;
 						setMessage(
 							publication.trackName === "test-tone"
 								? "Test tone received. Speak, then pause to see a sample transcript."
 								: "Assistant audio connected.",
 						);
+					}
 				});
 			});
 			room.on(RoomEvent.TrackUnsubscribed, (track, _publication, sender) => {
@@ -222,7 +284,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				mic.stop();
 				return;
 			}
-			mic.mediaStreamTrack.onended = () => stop("Microphone disconnected.");
+			mic.mediaStreamTrack.onended = () =>
+				stop("Microphone disconnected.", "hangup");
 			setMessage("Microphone on. Connecting to LiveKit…");
 			await room.connect("ws://127.0.0.1:7880", data.token);
 			if (controller.signal.aborted) {
@@ -239,11 +302,27 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				error instanceof DOMException && error.name === "NotAllowedError"
 					? "Microphone blocked. Allow access in your browser and try again."
 					: "Could not start audio. Check your microphone and local LiveKit server.",
+				"error",
+				"failed",
 			);
 		}
 	}
 	return (
 		<div className="audio-check">
+			<label htmlFor="workspace">Workspace</label>
+			<select
+				id="workspace"
+				value={workspace}
+				disabled={active}
+				onChange={(event) => {
+					setWorkspace(event.target.value);
+					setEpoch((value) => value + 1);
+				}}
+			>
+				<option value="demo">Demo workspace</option>
+				<option value="business-a">Business A</option>
+				<option value="business-b">Business B</option>
+			</select>
 			<label htmlFor="access">Local access code</label>
 			<input
 				type="password"
@@ -259,7 +338,9 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					<button
 						type="button"
 						className="stop"
-						onClick={() => current.current?.("Audio stopped. Microphone off.")}
+						onClick={() =>
+							current.current?.("Audio stopped. Microphone off.", "hangup")
+						}
 					>
 						Stop
 					</button>
@@ -320,8 +401,19 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			)}
 			<div hidden={active}>
 				<AssistantEditor
-					key={epoch}
+					key={`assistant-${workspace}-${epoch}`}
 					code={() => access.current?.value.trim() ?? ""}
+					workspace={workspace}
+				/>
+				<HoursEditor
+					key={`hours-${workspace}-${epoch}`}
+					code={() => access.current?.value.trim() ?? ""}
+					workspace={workspace}
+				/>
+				<SessionsReview
+					key={`sessions-${workspace}-${epoch}`}
+					code={() => access.current?.value.trim() ?? ""}
+					workspace={workspace}
 				/>
 			</div>
 			<audio ref={audio}>
