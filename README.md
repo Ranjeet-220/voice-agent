@@ -289,6 +289,24 @@ Every session uses billable Deepgram recognition. Familiar hours questions and c
 
 Try “Could I drop by your clinic on Sunday during regular opening hours?” followed by “When do you close?” and “What about Saturday?” Verify the text against the saved schedule. Audio is still a tone. Booking appointments and confirming holiday exceptions are outside this mode. Stop the worker and clear the demo keys and time zone from the terminal after testing.
 
+## Hindi and Indian English spoken replies (D11)
+
+On Windows, `services/voice-engine/start_hours_demo.ps1` starts the local bilingual demo after the Python environment, LiveKit executable and web production build are installed. Run it from PowerShell. It asks for the Deepgram key once and saves it encrypted for the current Windows account under `LOCALAPPDATA/VoiceAgent/deepgram.dpapi`. Use `-UpdateKey` to replace it. Gemini uses the shell's `GEMINI_API_KEY` or a masked prompt. The launcher opens a temporary workspace with sample hours and displays a fresh browser access code. Keep its terminal open until testing finishes. Provider usage can incur charges after Start. The browser uses the microphone you select. The key file and temporary database stay outside Git.
+
+For an approved browser test, follow the D10 setup and add `--bilingual` to the worker command. Use one worker only.
+
+```powershell
+.\.venv\Scripts\python.exe services/voice-engine/local_voice_demo.py --deepgram-stt --gemini-hours --bilingual
+```
+
+This sends detected speech to [Nova-3 multilingual](https://developers.deepgram.com/docs/models-languages-overview) with Hindi and English hints. The agent waits for a 750 ms pause to finish a turn. It can send the current question and previous weekday to Gemini. The worker sends completed replies with schedule information to [Flux TTS](https://developers.deepgram.com/docs/flux-tts/quickstart) over HTTPS for 16 kHz mono playback. All three services can incur charges. Review [Deepgram pricing](https://deepgram.com/pricing) before starting. Use synthetic hours and questions.
+
+Save Sunday hours and try “क्या आप रविवार को खुले हैं?” followed by “When do you close?” and “और शनिवार को?” Hindi script and common Romanized Hindi phrases select Anjali. English selects Priya. Mixed-language detection is approximate. The agent asks for a weekday when it hears “कल” because the direction is ambiguous. Day and time values always come from the session's approved schedule. A test marked `no_speech` means no reply finished playback, even if some speech was detected. Inspect transcript and reply captions before Stop clears them.
+
+Wait for **Listening** before speaking. The meter shows local input volume only. If it stays flat, check the microphone name and browser input selection. The bilingual worker waits up to 22 seconds of idle time. The browser test still ends 25 seconds after Start, so ask promptly to leave time for the answer.
+
+For short English greetings, select **English (India)** under **Spoken language** before Start. Hindi-only recognition is available as **हिन्दी (Hindi)**. Use the automatic choice for mixed speech. The preference is fixed for the call and can be changed after Stop. Draft captions may change while recognition is in progress. Recognition waits 400 ms between fragments in bilingual mode, and the worker ends the turn after 750 ms of silence.
+
 ## Integrated two-workspace flow and shared contracts
 
 To test the integrated R5–R7 + D8 two-workspace voice flow locally (using a disposable `ASSISTANT_DB`, loopback FastAPI + Next.js + LiveKit, synthetic Chrome speech and mock TTS/LLM), run `.\services\voice-engine\check_two_businesses.ps1` after building `apps/web`. Shared contract decisions on `feature/voice-integration` for Ranjeet's review:

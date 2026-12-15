@@ -22,6 +22,7 @@ def recognizer(
     session: aiohttp.ClientSession,
     *,
     api_key: str,
+    bilingual: bool = False,
     endpoint: str = "https://api.deepgram.com/v1/listen",
 ) -> deepgram.STT:
     """Construct only for an explicitly configured provider or local test double."""
@@ -30,11 +31,23 @@ def recognizer(
         http_session=session,
         base_url=endpoint,
         model="nova-3",
-        language="en-US",
+        language="multi" if bilingual else "en-US",
+        language_hint=["hi", "en"] if bilingual else [],
+        # This worker already ends the stream after 750 ms of silence. Avoid
+        # finalizing fragments at the SDK's default 25 ms mid-word pause.
+        endpointing_ms=400 if bilingual else 25,
+        filler_words=not bilingual,
         interim_results=True,
         sample_rate=16000,
         mip_opt_out=True,
     )
+
+
+def select_language(speech: deepgram.STT, track_name: str) -> None:
+    """Apply only a supported preference before the first recognition stream."""
+    language = {"voice-hi": "hi", "voice-en-IN": "en-IN"}.get(track_name)
+    if language:
+        speech.update_options(language=language, language_hint=[])
 
 
 async def _read_results(
@@ -68,7 +81,7 @@ async def transcribe(
     on_speech: Callable[[bool], None] | None = None,
 ) -> None:
     """Consume mono 16 kHz frames. Finish each provider stream before the next turn."""
-    detector = await asyncio.to_thread(silero.VAD.load)
+    detector = await asyncio.to_thread(silero.VAD.load, min_silence_duration=0.75)
     async with aclosing(detector.stream()) as activity:
 
         async def feed() -> None:

@@ -262,6 +262,43 @@ class GeminiHoursTests(unittest.IsolatedAsyncioTestCase):
         complete.assert_called_once()
         room.ctx.shutdown.assert_called_once()
 
+    async def test_acknowledgements_and_hindi_corrections(self) -> None:
+        await self.ask(self.b, "रविवार")
+        await self.ask(self.b, "धन्यवाद")
+        self.assertIn("4 बजे", await self.ask(self.b, "कितने बजे बंद होते हैं?"))
+        await self.ask(self.b, "Hello")
+        await self.ask(self.b, "Thanks")
+        self.assertIn("4 pm", await self.ask(self.b, "When do you close?"))
+        self.assertIn("शनिवार", await self.ask(self.b, "नहीं, शनिवार।"))
+        self.assertIn("5 pm", await self.ask(self.b, "When do you close?"))
+        self.assertIn("रविवार", await self.ask(self.b, "nahi ravivar"))
+        self.assertFalse(self.requests)
+
+    async def test_short_greetings(self) -> None:
+        for text in ("Hello!", "Hi.", "Hey"):
+            self.assertTrue((await self.ask(self.a, text)).startswith("Hello!"))
+        for text in ("हैलो।", "हेलो", "नमस्ते"):
+            self.assertTrue((await self.ask(self.a, text)).startswith("नमस्ते!"))
+        self.assertFalse(self.requests)
+
+    async def test_india_hours_and_switching(self) -> None:
+        self.assertIn(
+            "रविवार को हम बंद", await self.ask(self.a, "क्या आप रविवार को खुले हैं?")
+        )
+        self.assertIn("11 बजे से शाम 4 बजे", await self.ask(self.b, "Sunday को खुले हैं?"))
+        self.assertIn("11 am to 4 pm", await self.ask(self.b, "When do you close?"))
+        self.assertIn("शनिवार", await self.ask(self.b, "aur shanivar ko?"))
+        self.assertIn("शाम 5 बजे", await self.ask(self.b, "कितने बजे बंद होते हैं?"))
+        self.assertIn("शनिवार", await self.ask(self.a, "आज खुले हैं?"))
+        self.assertIn("किस दिन", await self.ask(self.a, "कल खुले हैं?"))
+        self.assertIn("किस दिन", await self.ask(self.a, "सोमवार या रविवार?"))
+        self.assertIn("पक्की", await self.ask(self.a, "रविवार को दिवाली है?"))
+        self.assertIn("पक्की", await self.ask(self.a, "रविवार ५ बजे खुले हैं?"))
+        self.assertIn("पुष्टि नहीं", await self.ask(self.a, "मंगलवार"))
+        self.assertFalse(self.requests)
+        self.assertIn("रविवार", await self.ask(self.a, "रविवार को दुकान का समय बताओ"))
+        self.assertEqual(len(self.requests), 1)
+
     async def test_explicit_worker_selection(self) -> None:
         args = ("ws://127.0.0.1:7880", "local", "dummy")
         with (
@@ -284,6 +321,14 @@ class GeminiHoursTests(unittest.IsolatedAsyncioTestCase):
             bridge.create_dialogue_server(*args, deepgram_stt=True, gemini_hours=True)
             server.return_value.rtc_session.return_value.assert_called_once_with(
                 bridge.gemini_job
+            )
+            with self.assertRaisesRegex(ValueError, "bilingual"):
+                bridge.create_dialogue_server(*args, bilingual=True)
+            bridge.create_dialogue_server(
+                *args, deepgram_stt=True, gemini_hours=True, bilingual=True
+            )
+            server.return_value.rtc_session.return_value.assert_called_with(
+                bridge.india_job
             )
             with patch("bridge.dialogue_entrypoint") as run:
                 await bridge.gemini_job(Mock())

@@ -294,6 +294,16 @@ button:focus-visible {
 	color: #163e34;
 }
 
+.mic-level {
+	display: grid;
+	gap: 4px;
+	font-size: 0.85rem;
+	overflow-wrap: anywhere;
+}
+.mic-level meter {
+	width: 100%;
+	height: 16px;
+}
 .voice-state {
 	display: flex;
 	align-items: center;

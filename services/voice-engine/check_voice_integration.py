@@ -493,6 +493,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             suite.mock_llm.gate.clear()
             suite.mock_tts.release.clear()
             captured_pcm = bytearray()
+            played = asyncio.Event()
             orig_capture = source.capture_frame
 
             async def spy_capture(frame: rtc.AudioFrame) -> None:
@@ -519,7 +520,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.03)
                 on_turn("Actually, what about Sunday?")
                 on_speech(False)
-                await asyncio.sleep(0.25)
+                await asyncio.wait_for(played.wait(), 5)
 
             writer = asyncio.create_task(snapshots.run())
             with patch("dialogue.transcribe_microphone", mic):
@@ -533,6 +534,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         speaker=suite.speaker,
                         silence_seconds=0.15,
                         on_interrupt=lambda: _drop_only(tracked),
+                        on_turn_complete=played.set,
                     )
                 finally:
                     snapshots.close()

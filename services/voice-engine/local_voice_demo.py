@@ -15,7 +15,11 @@ from bridge import create_dialogue_server
 
 
 async def main(
-    server: uvicorn.Server, *, deepgram_stt: bool = False, gemini_hours: bool = False
+    server: uvicorn.Server,
+    *,
+    deepgram_stt: bool = False,
+    gemini_hours: bool = False,
+    bilingual: bool = False,
 ) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
     worker = create_dialogue_server(
@@ -24,6 +28,7 @@ async def main(
         os.environ["LIVEKIT_API_SECRET"],
         deepgram_stt=deepgram_stt,
         gemini_hours=gemini_hours,
+        bilingual=bilingual,
     )
     ready = asyncio.Event()
     worker.on("worker_registered", lambda *_: ready.set())
@@ -49,7 +54,19 @@ if __name__ == "__main__":
         action="store_true",
         help="Send caller text to Gemini Flash to interpret hours questions. Requires --deepgram-stt.",
     )
+    parser.add_argument(
+        "--bilingual",
+        action="store_true",
+        help="Hindi and English recognition and paid spoken replies. Requires --gemini-hours and --deepgram-stt.",
+    )
     args = parser.parse_args()
+    if args.bilingual:
+        if not args.gemini_hours:
+            parser.error("--bilingual requires --gemini-hours")
+        print(
+            "LIVE Hindi and English speech. Answer text goes to Deepgram Flux TTS. Charges apply.",
+            flush=True,
+        )
     if args.gemini_hours:
         if not args.deepgram_stt:
             parser.error("--gemini-hours requires --deepgram-stt")
@@ -73,5 +90,6 @@ if __name__ == "__main__":
             ),
             deepgram_stt=args.deepgram_stt,
             gemini_hours=args.gemini_hours,
+            bilingual=args.bilingual,
         )
     )

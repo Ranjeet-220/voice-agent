@@ -31,7 +31,7 @@ from replies import ReplyError
 from session_end import Reason, SessionEnd, session_end
 from synthesis import RATE as SPEECH_RATE
 from synthesis import Speaker, SpeechError
-from transcription import recognizer
+from transcription import recognizer, select_language
 from worker import AGENT_NAME, MIC
 
 DEFAULT_SILENCE_SECONDS = 10.0
@@ -75,6 +75,7 @@ class HoursAudio:
     stt: deepgram.STT
     speaker: Speaker
     gemini: AsyncClient | None = None
+    bilingual: bool = False
 
 
 WorkspaceLookup = Callable[[str, str], str]
@@ -161,6 +162,21 @@ async def _gemini_audio(
     audio = await _deepgram_audio(stack, source, instructions)
     audio.gemini = await open_gemini(stack)
     return audio
+
+
+async def _india_audio(
+    stack: AsyncExitStack, source: rtc.AudioSource, _instructions: str
+) -> HoursAudio:
+    key = _deepgram_key()
+    session = await stack.enter_async_context(aiohttp.ClientSession())
+    speech = recognizer(session, api_key=key, bilingual=True)
+    stack.push_async_callback(speech.aclose)
+    return HoursAudio(
+        speech,
+        Speaker(session, source, api_key=key, bilingual=True),
+        await open_gemini(stack),
+        bilingual=True,
+    )
 
 
 async def _default_providers(
@@ -445,6 +461,8 @@ async def _run_voice_room(
                 track = await mic_task
                 if not isinstance(track, (rtc.RemoteAudioTrack, rtc.LocalAudioTrack)):
                     return "error"
+                if isinstance(suite, HoursAudio) and suite.bilingual:
+                    select_language(suite.stt, track.name)
 
                 dialogue_outcomes: list[SessionEnd] = []
                 transcript_writer = asyncio.create_task(transcript_snapshots.run())
@@ -531,6 +549,12 @@ async def gemini_job(ctx: agents.JobContext) -> None:
     )
 
 
+async def india_job(ctx: agents.JobContext) -> None:
+    await dialogue_entrypoint(
+        ctx, dialogue_mode="hours", provider_factory=_india_audio, silence_seconds=22.0
+    )
+
+
 def create_dialogue_server(
     url: str,
     key: str,
@@ -538,8 +562,11 @@ def create_dialogue_server(
     *,
     deepgram_stt: bool = False,
     gemini_hours: bool = False,
+    bilingual: bool = False,
 ) -> agents.AgentServer:
     """Select one job entrypoint before LiveKit spawns its worker processes."""
+    if bilingual and not gemini_hours:
+        raise ValueError("--bilingual requires --gemini-hours and --deepgram-stt")
     if gemini_hours:
         if not deepgram_stt:
             raise ValueError("--gemini-hours requires --deepgram-stt")
@@ -560,5 +587,7 @@ def create_dialogue_server(
         load_threshold=1.0,
     )
     job = deepgram_job if deepgram_stt else dialogue_job
-    server.rtc_session(agent_name=AGENT_NAME)(gemini_job if gemini_hours else job)
+    if gemini_hours:
+        job = india_job if bilingual else gemini_job
+    server.rtc_session(agent_name=AGENT_NAME)(job)
     return server

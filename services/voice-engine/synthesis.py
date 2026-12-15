@@ -1,11 +1,13 @@
 """Stream one completed reply into a session-owned LiveKit audio source."""
 
 import asyncio
+import re
 
 import aiohttp
 from livekit import rtc
 
 ENDPOINT = "https://api.deepgram.com/v1/speak"
+FLUX_ENDPOINT = "https://api.deepgram.com/v2/speak"
 RATE = 16000
 BLOCK = RATE // 100 * 2  # 10 ms of signed 16-bit mono PCM
 
@@ -24,6 +26,7 @@ class Speaker:
         *,
         api_key: str,
         endpoint: str | None = None,
+        bilingual: bool = False,
     ) -> None:
         if (
             not api_key.strip()
@@ -36,6 +39,7 @@ class Speaker:
         self._source = source
         self._key = api_key
         self._endpoint = endpoint
+        self._bilingual = bilingual
         self._lock = asyncio.Lock()
 
     async def speak(self, text: str) -> None:
@@ -55,12 +59,15 @@ class Speaker:
                 raise SpeechError("Speech stream failed") from None
 
     async def _stream(self, text: str) -> None:
-        endpoint = self._endpoint if self._endpoint is not None else ENDPOINT
+        endpoint = self._endpoint or (FLUX_ENDPOINT if self._bilingual else ENDPOINT)
+        model = "aura-2-thalia-en"
+        if self._bilingual:
+            model = "flux-anjali-hi" if re.search("[अ-ह]", text) else "flux-priya-en"
         async with self._session.post(
             endpoint,
             headers={"Authorization": f"Token {self._key}"},
             params={
-                "model": "aura-2-thalia-en",
+                "model": model,
                 "encoding": "linear16",
                 "container": "none",
                 "sample_rate": str(RATE),

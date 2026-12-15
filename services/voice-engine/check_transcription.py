@@ -8,7 +8,7 @@ import unittest
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, aclosing
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
@@ -23,7 +23,7 @@ from livekit import rtc
 from livekit.agents import APIStatusError
 from mock_voice import MockSpeechTurn, MockSTT
 from replies import Conversation
-from transcription import Transcript, transcribe
+from transcription import Transcript, recognizer, select_language, transcribe
 
 SILENCE = bytes(32000)
 speech: bytes
@@ -37,6 +37,22 @@ async def frames(pcm: bytes) -> AsyncIterator[rtc.AudioFrame]:
 
 
 class StreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_language_preference_and_greeting_endpoint(self) -> None:
+        async with aiohttp.ClientSession() as session:
+            speech_provider = recognizer(session, api_key="offline", bilingual=True)
+            try:
+                self.assertEqual(speech_provider._opts.endpointing_ms, 400)
+                select_language(speech_provider, "voice-en-IN")
+                self.assertEqual(speech_provider._opts.language, "en-IN")
+                self.assertFalse(speech_provider._opts.language_hint)
+                select_language(speech_provider, "voice-hi")
+                self.assertEqual(speech_provider._opts.language, "hi")
+            finally:
+                await speech_provider.aclose()
+        untouched = Mock()
+        select_language(untouched, "untrusted-name")
+        untouched.update_options.assert_not_called()
+
     async def test_smoke_check_preserves_early_rejection_without_retry(self) -> None:
         attempts = 0
 
