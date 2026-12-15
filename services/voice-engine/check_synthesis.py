@@ -33,6 +33,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         self.error: web.Response | None = None
         app = web.Application()
         app.router.add_post("/v1/speak", self.respond)
+        app.router.add_post("/v2/speak", self.respond)
         server = await self.stack.enter_async_context(TestServer(app))
         self.speak_url = str(server.make_url("/v1/speak"))
         self.session = await self.stack.enter_async_context(aiohttp.ClientSession())
@@ -47,7 +48,9 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         if request.headers.get("Authorization") != "Token offline" or dict(
             request.query
         ) != {
-            "model": "aura-2-thalia-en",
+            "model": ("flux-anjali-hi" if not self.requests else "flux-priya-en")
+            if request.path == "/v2/speak"
+            else "aura-2-thalia-en",
             "sample_rate": "16000",
             "encoding": "linear16",
             "container": "none",
@@ -70,6 +73,19 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         except ConnectionResetError:
             return response
         return response
+
+    async def test_bilingual_voice_switch(self) -> None:
+        speaker = Speaker(
+            self.session,
+            self.source,
+            api_key="offline",
+            endpoint=self.speak_url.replace("/v1/", "/v2/"),
+            bilingual=True,
+        )
+        self.first_audio.set()
+        await speaker.speak("रविवार को हम बंद रहते हैं।")
+        await speaker.speak("We're open on Monday.")
+        self.assertEqual(len(self.requests), 2)
 
     async def test_two_spoken_replies(self) -> None:
         demo = DemoReplies()

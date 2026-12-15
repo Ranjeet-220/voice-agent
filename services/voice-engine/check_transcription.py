@@ -2,17 +2,28 @@
 
 import asyncio
 import base64
+import os
 import sys
 import unittest
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, aclosing
+from typing import Any
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
+import aiohttp
+import bridge
+import check_deepgram
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from demo_replies import DemoReplies
 from demo_speech import DemoSpeech
 from dialogue import run_dialogue
 from livekit import rtc
+from livekit.agents import APIStatusError
+from mock_voice import MockSpeechTurn, MockSTT
 from replies import Conversation
-from transcription import Transcript, transcribe
+from transcription import Transcript, recognizer, select_language, transcribe
 
 SILENCE = bytes(32000)
 speech: bytes
@@ -26,6 +37,106 @@ async def frames(pcm: bytes) -> AsyncIterator[rtc.AudioFrame]:
 
 
 class StreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_language_preference_and_greeting_endpoint(self) -> None:
+        async with aiohttp.ClientSession() as session:
+            speech_provider = recognizer(session, api_key="offline", bilingual=True)
+            try:
+                self.assertEqual(speech_provider._opts.endpointing_ms, 400)
+                select_language(speech_provider, "voice-en-IN")
+                self.assertEqual(speech_provider._opts.language, "en-IN")
+                self.assertFalse(speech_provider._opts.language_hint)
+                select_language(speech_provider, "voice-hi")
+                self.assertEqual(speech_provider._opts.language, "hi")
+            finally:
+                await speech_provider.aclose()
+        untouched = Mock()
+        select_language(untouched, "untrusted-name")
+        untouched.update_options.assert_not_called()
+
+    async def test_smoke_check_preserves_early_rejection_without_retry(self) -> None:
+        attempts = 0
+
+        async def reject(request: web.Request) -> web.Response:
+            nonlocal attempts
+            attempts += 1
+            return web.Response(status=401, reason="private detail")
+
+        app = web.Application()
+        app.router.add_get("/v1/listen", reject)
+        connect = aiohttp.ClientSession.ws_connect
+        async with TestServer(app) as server:
+
+            def local(session: aiohttp.ClientSession, url: str, **kwargs: Any) -> Any:
+                return connect(session, server.make_url("/v1/listen"), **kwargs)
+
+            with (
+                patch.dict(os.environ, DEEPGRAM_API_KEY="test-only"),
+                patch.object(aiohttp.ClientSession, "ws_connect", local),
+                self.assertRaises(APIStatusError) as caught,
+            ):
+                await check_deepgram.check(speech)
+        self.assertEqual(attempts, 1)
+        summary = check_deepgram.failure_summary(caught.exception)
+        self.assertIn("HTTP 401", summary)
+        self.assertNotIn("private detail", summary)
+        self.assertNotIn("test-only", summary)
+
+    async def test_deepgram_job_streams_only_to_intercepted_socket(self) -> None:
+        # Intercept the SDK at its transport boundary, before any DNS or network I/O.
+        fixture = MockSTT([MockSpeechTurn(("What",), "What about Friday?")])
+        app = web.Application()
+        app.router.add_get("/v1/listen", fixture._listen)
+        connect = aiohttp.ClientSession.ws_connect
+        sessions: list[aiohttp.ClientSession] = []
+
+        async with AsyncExitStack() as stack:
+            server = await stack.enter_async_context(TestServer(app))
+            source = await stack.enter_async_context(
+                aclosing(rtc.AudioSource(16000, 1))
+            )
+
+            def loopback(
+                session: aiohttp.ClientSession, url: str, **kwargs: Any
+            ) -> Any:
+                target = urlsplit(str(url))
+                self.assertEqual(
+                    (target.scheme, target.netloc, target.path),
+                    ("wss", "api.deepgram.com", "/v1/listen"),
+                )
+                query = parse_qs(target.query)
+                self.assertEqual(query["language"], ["en-US"])
+                self.assertEqual(query["mip_opt_out"], ["true"])
+                self.assertEqual(kwargs["headers"]["Authorization"], "Token test-only")
+                sessions.append(session)
+                return connect(
+                    session,
+                    server.make_url(target.path).with_query(target.query),
+                    **kwargs,
+                )
+
+            with (
+                patch.dict(os.environ, DEEPGRAM_API_KEY="test-only"),
+                patch.object(aiohttp.ClientSession, "ws_connect", loopback),
+                patch(
+                    "bridge.open_mock_voice",
+                    side_effect=AssertionError("mock fallback"),
+                ),
+            ):
+                suite = await bridge._deepgram_audio(stack, source, "")
+                completed: list[str] = []
+                async with asyncio.timeout(30):
+                    await transcribe(
+                        frames(SILENCE + speech + SILENCE),
+                        suite.stt,
+                        self.results.append,
+                        on_turn=completed.append,
+                    )
+                self.assertEqual(completed, ["What about Friday?"])
+                self.assertEqual([item.final for item in self.results], [False, True])
+                self.assertEqual(fixture.connections, 1)
+        self.assertEqual(len(sessions), 1)
+        self.assertTrue(sessions[0].closed)
+
     async def asyncSetUp(self) -> None:
         self.results: list[Transcript] = []
         self.demo = DemoSpeech()

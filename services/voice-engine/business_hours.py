@@ -120,7 +120,10 @@ class HoursConversation:
             r"|(?:when|what time) (?:do|are) you (?:open|close|open and close|closed)(?: on)? day"
             r"|(?:when|what time) you (?:open|close|open and close)(?: on)? day"
             r"|do you (?:open|close)(?: on)? day"
-            r"|(?:are you|is it) (?:open|closed)(?: on)? day"
+            r"|will you be (?:open|closed)(?: on)? day"
+            r"|(?:can|could|may) i (?:visit|drop by|come in)(?: on)? day"
+            r"|(?:are you(?: guys)?|is it|is (?:your|the) (?:clinic|office|shop|store)) (?:open|closed)(?: on)? day"
+            r"|(?:what are )?(?:your |the )?(?:working hours|timings) (?:on |for )?day"
             r"|(?:if|whether) you(?:'re| are) (?:open|closed)(?: on)? day"
             r"|(?:what(?:'s| is| are) )?(?:your |the )?(?:(?:opening|business) )?hours (?:(?:for|on) )?day"
             r"|(?:what(?:'s| is| are) )?(?:your |the )?day (?:(?:opening|business) )?hours",
@@ -128,17 +131,16 @@ class HoursConversation:
         ):
             emit(UNKNOWN)
             return
-        day = days[0]
+        emit(self.answer_for_day(days[0]))
+
+    def answer_for_day(self, day: str) -> str:
+        """Render only a validated weekday from this room's pinned schedule."""
+        if day not in DAYS:
+            raise ValueError("Invalid weekday")
         label = day.title()
         if day not in self.approved.days:
-            emit(
-                f"I don't have confirmed hours for {label}. Which other day can I check?"
-            )
-            return
+            return f"I don't have confirmed hours for {label}. Which other day can I check?"
         hours = self.approved.days[day]
         if hours is None:
-            emit(f"We're closed on {label}.")
-        else:
-            emit(
-                f"On {label}, we're open from {_clock(hours.opens)} to {_clock(hours.closes)}."
-            )
+            return f"We're closed on {label}."
+        return f"On {label}, we're open from {_clock(hours.opens)} to {_clock(hours.closes)}."

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+	createAudioAnalyser,
 	createLocalAudioTrack,
 	type LocalAudioTrack,
 	Room,
@@ -22,12 +23,14 @@ import {
 } from "./transcripts";
 
 const client = createClient<paths>();
-const initial = "Start to share your microphone and hear a short test tone.";
+const initial =
+	"Start to share your microphone. Wait for Listening before you speak.";
 type SessionReason = components["schemas"]["SessionEndRequest"]["reason"];
 type SessionOutcome = components["schemas"]["SessionEndRequest"]["outcome"];
 
 export default function AudioCheck({ online }: { online: boolean }) {
 	const [workspace, setWorkspace] = useState("demo");
+	const [language, setLanguage] = useState("multi");
 	const [active, setActive] = useState(false);
 	const [speaking, setSpeaking] = useState(false);
 	const [listening, setListening] = useState(false);
@@ -38,6 +41,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 	const [message, setMessage] = useState(initial);
 	const access = useRef<HTMLInputElement>(null);
 	const audio = useRef<HTMLAudioElement>(null);
+	const level = useRef<HTMLMeterElement>(null);
+	const [inputName, setInputName] = useState("");
 	const pendingDisconnect = useRef<Promise<void>>(Promise.resolve());
 	const speakingRef = useRef(false);
 	const current = useRef<
@@ -94,10 +99,22 @@ export default function AudioCheck({ online }: { online: boolean }) {
 		let sessionId: string | undefined;
 		const startedAt = performance.now();
 		let answered = false;
-		const timer = setTimeout(
-			() => stop("Test ended. Microphone off.", "time_limit"),
-			25000,
-		);
+		let micReady = false;
+		let agentReady = false;
+		let heardInput = false;
+		let heardOutput = false;
+		function endStatus() {
+			if (!agentReady) return "Assistant did not connect. Start again.";
+			if (heardOutput || answered) return "Test ended. Microphone off.";
+			if (lastReplySegment)
+				return "Reply received without audible playback. Check your speaker and tab volume.";
+			if (lastTranscriptSegment)
+				return "Speech recognized, but no reply arrived. Try again.";
+			return heardInput
+				? "Mic activity detected, but no words recognized. Try a full question, then pause."
+				: "No microphone signal. Check the input selected in your browser.";
+		}
+		const timer = setTimeout(() => stop(endStatus(), "time_limit"), 25000);
 		function stop(
 			reason: string,
 			endReason: SessionReason = "hangup",
@@ -144,7 +161,14 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setSpeaking(false);
 			room.removeAllListeners();
 			pendingDisconnect.current = room.disconnect().catch(() => {});
-			setMessage(reason);
+			setInputName("");
+			setMessage(
+				reason === "Audio stopped. Microphone off." &&
+					agentReady &&
+					!heardOutput
+					? endStatus()
+					: reason,
+			);
 			setActive(false);
 		}
 		function interruptReply(targetSegment?: number) {
@@ -186,6 +210,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			playback = createPlayback(
 				output,
 				(value) => {
+					if (value) heardOutput = true;
 					speakingRef.current = value;
 					setSpeaking(value);
 				},
@@ -218,6 +243,9 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			room.on(RoomEvent.Disconnected, () =>
 				stop("Disconnected. Microphone off.", "hangup"),
 			);
+			room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+				if (participant.isAgent && agentReady) stop(endStatus(), "hangup");
+			});
 			room.on(RoomEvent.TrackMuted, (publication, participant) => {
 				if (
 					controller.signal.aborted ||
@@ -276,6 +304,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					replyActive = !item.final;
 					if (playback?.isInterrupted()) void playback.resume();
 					setReplies((lines) => updateCaptions(lines, item));
+					setMessage("Reply received.");
 					return;
 				}
 				if (topic === "demo.transcript.v1") {
@@ -289,6 +318,11 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					}
 					lastTranscriptSegment = Math.max(lastTranscriptSegment, item.segment);
 					setLines((lines) => updateCaptions(lines, item));
+					setMessage(
+						item.final
+							? "Speech recognized. Preparing a reply…"
+							: "Hearing speech…",
+					);
 				}
 			});
 			room.on(RoomEvent.TrackSubscribed, (track, publication, sender) => {
@@ -300,6 +334,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					return;
 				void playback?.play(track.mediaStreamTrack).then((started) => {
 					if (started && !controller.signal.aborted) {
+						agentReady = true;
+						setListening(micReady);
 						setMessage(
 							publication.trackName === "test-tone"
 								? "Test tone received. Speak, then pause to see a sample transcript."
@@ -313,13 +349,36 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				playback?.remove(track.mediaStreamTrack);
 			});
 			setMessage("Allow microphone access to continue.");
-			mic = await createLocalAudioTrack();
+			mic = await createLocalAudioTrack({
+				autoGainControl: true,
+				echoCancellation: true,
+				noiseSuppression: true,
+			});
 			if (controller.signal.aborted) {
 				mic.stop();
 				return;
 			}
 			mic.mediaStreamTrack.onended = () =>
 				stop("Microphone disconnected.", "hangup");
+			setInputName(mic.mediaStreamTrack.label || "Microphone");
+			const monitor = createAudioAnalyser(mic, { fftSize: 2048 });
+			const samples = new Float32Array(monitor.analyser.fftSize);
+			const meterTimer = window.setInterval(() => {
+				monitor.analyser.getFloatTimeDomainData(samples);
+				let energy = 0;
+				for (const sample of samples) energy += sample * sample;
+				const rms = Math.sqrt(energy / samples.length);
+				if (rms > 0.003) heardInput = true;
+				if (level.current) level.current.value = Math.min(1, rms * 10);
+			}, 80);
+			controller.signal.addEventListener(
+				"abort",
+				() => {
+					window.clearInterval(meterTimer);
+					void monitor.cleanup();
+				},
+				{ once: true },
+			);
 			setMessage("Microphone on. Connecting to LiveKit…");
 			await room.connect("ws://127.0.0.1:7880", data.token);
 			if (controller.signal.aborted) {
@@ -329,8 +388,12 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setMessage("Microphone on. Waiting for the assistant…");
 			await room.localParticipant.publishTrack(mic, {
 				source: Track.Source.Microphone,
+				name: `voice-${language}`,
 			});
-			if (!controller.signal.aborted) setListening(true);
+			if (!controller.signal.aborted) {
+				micReady = true;
+				setListening(agentReady);
+			}
 		} catch (error) {
 			stop(
 				error instanceof DOMException && error.name === "NotAllowedError"
@@ -356,6 +419,17 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				<option value="demo">Demo workspace</option>
 				<option value="business-a">Business A</option>
 				<option value="business-b">Business B</option>
+			</select>
+			<label htmlFor="speech-language">Spoken language</label>
+			<select
+				id="speech-language"
+				value={language}
+				disabled={active}
+				onChange={(event) => setLanguage(event.target.value)}
+			>
+				<option value="multi">Hindi + English (automatic)</option>
+				<option value="en-IN">English (India)</option>
+				<option value="hi">हिन्दी (Hindi)</option>
 			</select>
 			<label htmlFor="access">Local access code</label>
 			<input
@@ -405,13 +479,27 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				</div>
 			)}
 			<p aria-live="polite">{message}</p>
+			{active && inputName && (
+				<div className="mic-level">
+					<span>{inputName}</span>
+					<meter ref={level} min={0} max={1} aria-label="Microphone level" />
+				</div>
+			)}
 			{active && (
 				<section className="transcript" aria-label="Demo transcript">
-					<strong>Demo transcript</strong>
-					<small>Speech triggers scripted text. Stop clears it.</small>
+					<strong>
+						{lines.at(-1)?.final === false
+							? "Draft · still listening"
+							: "Demo transcript"}
+					</strong>
+					<small>Stop clears the transcript.</small>
 					<div aria-live="polite" aria-relevant="additions text">
 						{lines.length === 0 ? (
-							<p>Waiting for speech…</p>
+							<p>
+								{listening
+									? "Ask about a weekday, then pause. रविवार को खुले हैं?"
+									: "Waiting for the assistant…"}
+							</p>
 						) : (
 							lines.map((line) => (
 								<p key={line.segment} data-final={line.final}>
@@ -422,7 +510,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					</div>
 				</section>
 			)}
-			{active && greeting && (
+			{active && (greeting || replies.length > 0) && (
 				<section className="transcript" aria-label="Assistant replies">
 					<strong>Assistant</strong>
 					<p>{greeting}</p>

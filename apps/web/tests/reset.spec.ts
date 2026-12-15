@@ -59,7 +59,7 @@ test("reset clears active connection state, releases microphone, and reconnects"
 		await page.getByRole("button", { name: "Reset" }).click();
 		await expect(
 			page.getByText(
-				"Start to share your microphone and hear a short test tone.",
+				"Start to share your microphone. Wait for Listening before you speak.",
 			),
 		).toBeVisible();
 	}
