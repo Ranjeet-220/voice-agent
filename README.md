@@ -201,6 +201,19 @@ Run the following in the same Windows environment as D4.
 
 The offline tests check Silero events separately from simulated interruptions. One mock delays the Saturday audio until after playback is cancelled. Only the Sunday clip should reach the source after cancellation. R5 still needs to verify browser playback stops and reconnecting starts a clean session.
 
+## Browser interruption, reset and reconnect (R5)
+
+When an interruption arrives during assistant playback (`TrackMuted`, an interrupt packet on `demo.control.v1` or `demo.reply.v1`, or a new caller segment on `demo.transcript.v1` while speaking), the browser immediately pauses and detaches the `<audio>` element, clears unfinished reply captions, and drops back to **Listening** so stale audio stays stopped until a new reply (`demo.reply.v1`, `TrackUnmuted`, or a new `TrackSubscribed`) resumes playback.
+
+Select **Reset** during an active session (or after a session stops) to clear the transcript, greeting, and reply history, release the microphone, close playback, and disconnect cleanly so **Start** opens a fresh session.
+
+With a fresh empty local LiveKit server and FastAPI running (as in the R4 check above), run the R5 fixture and browser test from the repository root:
+
+```bash
+python apps/web/tests/interrupt_tones.py &
+(cd apps/web && R5_TEST_CODE="$DEMO_ACCESS_CODE" npm test -- tests/reset.spec.ts)
+```
+
 ## Approved opening hours (D6)
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_hours.py -v` from the project root with the voice dependencies installed. The offline check asks two assistants about Saturday, then corrects the question to Sunday. One business is closed on Sunday. The other opens from 11 am to 4 pm.

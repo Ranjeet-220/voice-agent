@@ -11,6 +11,7 @@ export function createPlayback(
 	let source: MediaStreamAudioSourceNode | undefined;
 	let active: MediaStreamTrack | undefined;
 	let speaking = false;
+	let interrupted = false;
 	let lastSound = -Infinity;
 	let closed = false;
 	let attachment = 0;
@@ -19,9 +20,33 @@ export function createPlayback(
 		speaking = value;
 		onSpeaking(value);
 	}
+	function detach() {
+		attachment++;
+		source?.disconnect();
+		source = undefined;
+		output.pause();
+		output.srcObject = null;
+		lastSound = -Infinity;
+		report(false);
+	}
+	async function attach(track: MediaStreamTrack) {
+		const current = attachment;
+		try {
+			const stream = new MediaStream([track]);
+			source = context.createMediaStreamSource(stream);
+			source.connect(analyser);
+			output.srcObject = stream;
+			await Promise.all([context.resume(), output.play()]);
+			return current === attachment;
+		} catch {
+			if (current === attachment) onFailure();
+			return false;
+		}
+	}
 	const timer = window.setInterval(() => {
 		if (
 			!active ||
+			interrupted ||
 			output.paused ||
 			active.muted ||
 			active.readyState === "ended"
@@ -44,13 +69,8 @@ export function createPlayback(
 		if (track !== active) return;
 		track.removeEventListener("ended", ended);
 		active = undefined;
-		attachment++;
-		source?.disconnect();
-		source = undefined;
-		output.pause();
-		output.srcObject = null;
-		lastSound = -Infinity;
-		report(false);
+		interrupted = false;
+		detach();
 	}
 	return {
 		async play(track: MediaStreamTrack) {
@@ -62,19 +82,24 @@ export function createPlayback(
 			)
 				return;
 			if (active) remove(active);
-			const current = attachment;
 			active = track;
 			track.addEventListener("ended", ended);
-			try {
-				const stream = new MediaStream([track]);
-				source = context.createMediaStreamSource(stream);
-				source.connect(analyser);
-				output.srcObject = stream;
-				await Promise.all([context.resume(), output.play()]);
-				return current === attachment;
-			} catch {
-				if (current === attachment) onFailure();
-			}
+			interrupted = false;
+			return attach(track);
+		},
+		interrupt() {
+			if (closed || interrupted) return;
+			interrupted = true;
+			if (active) detach();
+		},
+		async resume() {
+			if (closed || !active || !interrupted || active.readyState === "ended")
+				return false;
+			interrupted = false;
+			return attach(active);
+		},
+		isInterrupted() {
+			return interrupted;
 		},
 		remove,
 		close() {
