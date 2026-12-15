@@ -2,17 +2,21 @@
 
 import asyncio
 from collections.abc import Callable
+from typing import Protocol
 
 from livekit import rtc
 from livekit.plugins import deepgram
-from replies import Conversation
 from synthesis import Speaker
 from transcription import Transcript, transcribe_microphone
 
 
+class ReplySession(Protocol):
+    async def reply(self, question: str, emit: Callable[[str], None]) -> None: ...
+
+
 async def answer_turn(
     question: str,
-    conversation: Conversation,
+    conversation: ReplySession,
     on_reply: Callable[[str], None],
     speaker: Speaker | None = None,
 ) -> None:
@@ -39,7 +43,7 @@ async def answer_turn(
 async def run_dialogue(
     track: rtc.RemoteAudioTrack | rtc.LocalAudioTrack,
     speech: deepgram.STT,
-    conversation: Conversation,
+    conversation: ReplySession,
     on_transcript: Callable[[Transcript], None],
     on_reply: Callable[[str], None],
     *,
