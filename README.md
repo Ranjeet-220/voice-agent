@@ -127,6 +127,34 @@ Use a separate `Conversation` for each authorized session. `run_dialogue` in `se
 
 The browser still displays the demo transcript only. Displaying replies is part of R3. Live model behavior, latency and costs are unverified. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and obtain approval before a paid test.
 
+## Offline spoken replies (D4)
+
+From the repository root with the voice dependencies installed and an English Windows speech voice available, run
+
+```powershell
+.\services\voice-engine\check_synthesis.ps1
+```
+
+The check uses Windows speech in memory for two distinct replies. A loopback server simulates the [Deepgram Speak endpoint](https://developers.deepgram.com/reference/text-to-speech/speak-request). It splits samples across HTTP chunks and waits for the first audio submission before sending the rest. The test verifies both replies on a local LiveKit track. No speaker, API key or paid request is needed.
+
+For R4, publish one reply track per authorized room from a dedicated `rtc.AudioSource(16000, 1)`. Pass the session's `Speaker` to `run_dialogue` using the `speaker` keyword. The caller owns the HTTP session, source and track cleanup. Text streams immediately. Each completed answer triggers one synthesis request, and audio plays as it arrives. Without a speaker the existing text path stays active. Browser playback of replies is pending R4.
+
+The adapter requests [Aura-2 Thalia in US English](https://developers.deepgram.com/docs/tts-models) with [headerless linear16 audio](https://developers.deepgram.com/docs/tts-media-output-settings) and model improvement opt-out. Verify [character pricing](https://deepgram.com/pricing) including opt-out terms and obtain explicit approval before testing live synthesis.
+
+## Voice interruptions and silence (D5)
+
+When Silero detects speech, `run_dialogue` cancels the current reply before the corrected transcript arrives. The speaker clears queued LiveKit audio on cancellation. Only the next completed question starts a new reply. Set `silence_seconds` to change the default 30-second idle limit. The timer pauses during detected caller speech, transcript finalization, generation and playout. On timeout the dialogue returns and releases its listener. The room owner remains responsible for disconnecting and closing the session resources.
+
+Run the following in the same Windows environment as D4.
+
+```powershell
+.\.venv\Scripts\python.exe services/voice-engine/check_replies.py -v
+.\services\voice-engine\check_transcription.ps1
+.\services\voice-engine\check_synthesis.ps1
+```
+
+The offline tests check Silero events separately from simulated interruptions. One mock delays the Saturday audio until after playback is cancelled. Only the Sunday clip should reach the source after cancellation. R5 still needs to verify browser playback stops and reconnecting starts a clean session.
+
 ## Local LiveKit check
 
 Use Python 3.11 and a dedicated [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested with Windows x64 server 1.14.0). In PowerShell, run these commands from the repository root with your virtual environment active and `livekit-server` on PATH.

@@ -6,7 +6,34 @@ from collections.abc import Callable
 from livekit import rtc
 from livekit.plugins import deepgram
 from replies import Conversation
+from synthesis import Speaker
 from transcription import Transcript, transcribe_microphone
+
+
+async def answer_turn(
+    question: str,
+    conversation: Conversation,
+    on_reply: Callable[[str], None],
+    speaker: Speaker | None = None,
+) -> None:
+    """Display text immediately, but speak only a successfully completed reply."""
+    pieces: list[str] = []
+    owner = asyncio.current_task()
+
+    def check_active() -> None:
+        if owner is not None and owner.cancelling():
+            raise asyncio.CancelledError
+
+    def emit(piece: str) -> None:
+        check_active()
+        on_reply(piece)
+        if speaker is not None:
+            pieces.append(piece)
+
+    await conversation.reply(question, emit)
+    check_active()
+    if speaker is not None:
+        await speaker.speak("".join(pieces))
 
 
 async def run_dialogue(
@@ -15,17 +42,70 @@ async def run_dialogue(
     conversation: Conversation,
     on_transcript: Callable[[Transcript], None],
     on_reply: Callable[[str], None],
+    *,
+    speaker: Speaker | None = None,
+    silence_seconds: float = 30.0,
 ) -> None:
-    """Keep listening during generation. Cancel both tasks together on hangup."""
-    turns: asyncio.Queue[str | None] = asyncio.Queue(maxsize=8)
+    """Interrupt at speech onset. Count silence only while waiting for a caller."""
+    if silence_seconds <= 0:
+        raise ValueError("Silence timeout must be positive")
+    loop = asyncio.get_running_loop()
+    ended = asyncio.Event()
+    idle: asyncio.TimerHandle | None = None
+    response: asyncio.Task[None] | None = None
+    speaking = False
 
-    async def listen() -> None:
-        await transcribe_microphone(
-            track, speech, on_transcript, on_turn=turns.put_nowait
-        )
-        await turns.put(None)
+    def update_idle() -> None:
+        nonlocal idle
+        if idle is not None:
+            idle.cancel()
+            idle = None
+        if not speaking and response is None and not ended.is_set():
+            idle = loop.call_later(silence_seconds, ended.set)
+
+    def activity(active: bool) -> None:
+        nonlocal speaking
+        speaking = active
+        if active and response is not None:
+            response.cancel()
+        update_idle()
+
+    def finished(task: asyncio.Task[None]) -> None:
+        nonlocal response
+        if response is task:
+            response = None
+            update_idle()
 
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(listen())
-        while (question := await turns.get()) is not None:
-            await conversation.reply(question, on_reply)
+
+        def answer(question: str) -> None:
+            nonlocal response
+            if ended.is_set():
+                return
+            if response is not None:
+                response.cancel()
+            response = tasks.create_task(
+                answer_turn(question, conversation, on_reply, speaker)
+            )
+            response.add_done_callback(finished)
+            update_idle()
+
+        listener = tasks.create_task(
+            transcribe_microphone(
+                track,
+                speech,
+                on_transcript,
+                on_turn=answer,
+                on_speech=activity,
+            )
+        )
+        listener.add_done_callback(lambda _: ended.set())
+        update_idle()
+        try:
+            await ended.wait()
+        finally:
+            ended.set()
+            update_idle()
+            listener.cancel()
+            if response is not None:
+                response.cancel()

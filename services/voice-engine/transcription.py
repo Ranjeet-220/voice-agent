@@ -65,6 +65,7 @@ async def transcribe(
     emit: Callable[[Transcript], None],
     *,
     on_turn: Callable[[str], None] | None = None,
+    on_speech: Callable[[bool], None] | None = None,
 ) -> None:
     """Consume mono 16 kHz frames. Finish each provider stream before the next turn."""
     detector = await asyncio.to_thread(silero.VAD.load)
@@ -91,6 +92,8 @@ async def transcribe(
                 if start.type != vad.VADEventType.START_OF_SPEECH:
                     continue
                 turn += 1
+                if on_speech:
+                    on_speech(True)
                 options = APIConnectOptions(max_retry=0)
                 async with (
                     aclosing(provider.stream(conn_options=options)) as stream,
@@ -112,6 +115,8 @@ async def transcribe(
                 if segments and on_turn:
                     on_turn(" ".join(segments))
                     segments.clear()
+                if on_speech:
+                    on_speech(False)
 
 
 async def transcribe_microphone(
@@ -120,11 +125,16 @@ async def transcribe_microphone(
     emit: Callable[[Transcript], None],
     *,
     on_turn: Callable[[str], None] | None = None,
+    on_speech: Callable[[bool], None] | None = None,
 ) -> None:
     """Called with the authorized participant's microphone track by a room job."""
     async with aclosing(
         rtc.AudioStream(track, sample_rate=16000, num_channels=1)
     ) as audio:
         await transcribe(
-            (event.frame async for event in audio), provider, emit, on_turn=on_turn
+            (event.frame async for event in audio),
+            provider,
+            emit,
+            on_turn=on_turn,
+            on_speech=on_speech,
         )
