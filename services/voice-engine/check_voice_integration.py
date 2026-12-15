@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -89,6 +90,84 @@ class FakeRoomContext:
 
 
 class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_survives_database_failure(self) -> None:
+        fake = FakeRoomContext(caller="caller", room_name="room")
+        persist = Mock(side_effect=sqlite3.OperationalError("private details"))
+        events: list[SessionEnd] = []
+        with (
+            patch.object(bridge, "_run_voice_room", return_value="hangup"),
+            self.assertLogs("bridge", level="WARNING") as logs,
+        ):
+            await bridge.dialogue_entrypoint(
+                fake.ctx,
+                workspace="demo",
+                dialogue_mode="instructions",
+                claim_session_fn=Mock(return_value="session"),
+                lookup=Mock(return_value=Mock(instructions="")),
+                hours_lookup=Mock(),
+                complete_session_fn=persist,
+                on_session_end=events.append,
+            )
+        self.assertNotIn("private details", str(logs.output))
+        persist.assert_called_once()
+        self.assertEqual([event.reason for event in events], ["hangup"])
+        fake.ctx.shutdown.assert_called_once_with(
+            reason=f"hangup duration_ms={events[0].duration_ms}"
+        )
+
+    async def test_shutdown_survives_callback_errors_and_preserves_failures(
+        self,
+    ) -> None:
+        for failure, hook_error, expected, reason in (
+            (None, RuntimeError(), RuntimeError, "hangup"),
+            (None, SystemExit(), SystemExit, "hangup"),
+            (
+                TimeoutError(),
+                asyncio.CancelledError(),
+                TimeoutError,
+                "provider_failure",
+            ),
+            (
+                asyncio.CancelledError(),
+                RuntimeError(),
+                asyncio.CancelledError,
+                "hangup",
+            ),
+        ):
+            with self.subTest(failure=failure, hook_error=hook_error):
+                fake = FakeRoomContext(caller="caller", room_name="room")
+                hook = Mock(side_effect=hook_error)
+                with (
+                    patch.object(
+                        bridge,
+                        "_run_voice_room",
+                        side_effect=failure,
+                        return_value="hangup",
+                    ),
+                    self.assertRaises(expected) as caught,
+                ):
+                    await bridge._run_voice_job(
+                        fake.ctx,
+                        workspace="demo",
+                        workspace_lookup=None,
+                        lookup=Mock(return_value=Mock(instructions="")),
+                        hours_lookup=Mock(),
+                        claim_session_fn=Mock(return_value="session"),
+                        complete_session_fn=Mock(),
+                        dialogue_mode="instructions",
+                        silence_seconds=10,
+                        provider_factory=None,
+                        on_session_end=hook,
+                    )
+                self.assertIs(caught.exception, failure or hook_error)
+                hook.assert_called_once()
+                fake.ctx.shutdown.assert_called_once()
+                self.assertTrue(
+                    fake.ctx.shutdown.call_args.kwargs["reason"].startswith(
+                        reason + " "
+                    )
+                )
+
     async def test_mock_providers_use_loopback_and_cannot_hit_real_endpoints(
         self,
     ) -> None:

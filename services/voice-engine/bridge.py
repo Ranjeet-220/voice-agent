@@ -2,10 +2,12 @@
 
 import asyncio
 import importlib
+import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AsyncExitStack, aclosing, suppress
+from contextlib import AsyncExitStack, aclosing
 from datetime import time
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -223,7 +225,7 @@ async def _run_voice_job(
     claimed = False
     answered = False
 
-    def shutdown(event: SessionEnd) -> None:
+    def report_end(event: SessionEnd) -> None:
         if claimed and resolved_workspace is not None and caller and room_name:
             outcome: SessionOutcome = (
                 "failed"
@@ -233,7 +235,7 @@ async def _run_voice_job(
                 else "no_speech"
             )
             persist = complete_session_fn or default_session_complete
-            with suppress(PermissionError, OSError):
+            try:
                 persist(
                     resolved_workspace,
                     room_name,
@@ -242,9 +244,19 @@ async def _run_voice_job(
                     outcome,
                     event.duration_ms,
                 )
+            except (OSError, sqlite3.Error):
+                # Database errors may contain private paths or session details.
+                logging.getLogger(__name__).warning(
+                    "Could not save voice session result"
+                )
         if on_session_end is not None:
             on_session_end(event)
-        ctx.shutdown(reason=f"{event.reason} duration_ms={event.duration_ms}")
+
+    def shutdown(event: SessionEnd) -> None:
+        try:
+            report_end(event)
+        finally:
+            ctx.shutdown(reason=f"{event.reason} duration_ms={event.duration_ms}")
 
     async with session_end(shutdown) as finish:
         if not caller or not room_name:

@@ -212,14 +212,14 @@ try {
 		6000,
 		"Business A 1000 Hz playback",
 	);
+	// Collect samples through the entire corrected tone before checking for stale audio.
+	await new Promise((resolve) => setTimeout(resolve, 1400));
 	const postHzA = await page.evaluate(() => window.detectedHz);
 	const first1kA = postHzA.findIndex((hz) => Math.abs(hz - 1000) < 40);
 	assert(
 		!postHzA.slice(first1kA).some((hz) => Math.abs(hz - 600) < 40),
 		`Business A resumed stale 600 Hz: ${postHzA}`,
 	);
-	// Wait briefly for Turn 2 audio playout completion control signal before Stop.
-	await new Promise((resolve) => setTimeout(resolve, 1400));
 
 	await page.getByRole("button", { name: "Stop" }).click();
 	await page.getByRole("button", { name: "Start" }).waitFor({ timeout: 5000 });
@@ -275,13 +275,13 @@ try {
 		6000,
 		"Business B 1000 Hz playback",
 	);
+	await new Promise((resolve) => setTimeout(resolve, 1400));
 	const postHzB = await page.evaluate(() => window.detectedHz);
 	const first1kB = postHzB.findIndex((hz) => Math.abs(hz - 1000) < 40);
 	assert(
 		!postHzB.slice(first1kB).some((hz) => Math.abs(hz - 600) < 40),
 		`Business B resumed stale 600 Hz: ${postHzB}`,
 	);
-	await new Promise((resolve) => setTimeout(resolve, 1400));
 
 	await page.getByRole("button", { name: "Reset" }).click();
 	await page.getByRole("button", { name: "Start" }).waitFor({ timeout: 5000 });

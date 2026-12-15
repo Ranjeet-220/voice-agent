@@ -116,6 +116,20 @@ async def run_first_session(room_name: str) -> None:
                 {
                     "segment": 2,
                     "revision": 100,
+                    "text": "We open at eleven",
+                    "final": False,
+                },
+            )
+            # A delayed duplicate for turn 1 must leave the new draft and audio intact.
+            await send_json(
+                room, "demo.control.v1", {"type": "interrupt", "segment": 1}
+            )
+            await send_json(
+                room,
+                "demo.reply.v1",
+                {
+                    "segment": 2,
+                    "revision": 101,
                     "text": "We open at eleven on Sunday.",
                     "final": True,
                 },
@@ -136,7 +150,9 @@ async def run_second_session(room_name: str) -> None:
             await room.local_participant.publish_track(track)
             await send_tone(source, 0, 100)
             # Interruption before the first reply packet must suppress late segment-1 text and stale resume.
-            await send_json(room, "demo.control.v1", {"type": "interrupt", "segment": 1})
+            await send_json(
+                room, "demo.control.v1", {"type": "interrupt", "segment": 1}
+            )
             await send_json(
                 room,
                 "demo.reply.v1",
@@ -154,6 +170,32 @@ async def run_second_session(room_name: str) -> None:
                 {
                     "segment": 2,
                     "revision": 51,
+                    "text": "Second cancelled draft.",
+                    "final": False,
+                },
+            )
+            await send_json(
+                room, "demo.control.v1", {"type": "interrupt", "segment": 2}
+            )
+            await send_json(
+                room, "demo.control.v1", {"type": "interrupt", "segment": 2}
+            )
+            await send_json(
+                room,
+                "demo.reply.v1",
+                {
+                    "segment": 2,
+                    "revision": 52,
+                    "text": "Second cancelled reply.",
+                    "final": True,
+                },
+            )
+            await send_json(
+                room,
+                "demo.reply.v1",
+                {
+                    "segment": 3,
+                    "revision": 53,
                     "text": "Fresh session ready.",
                     "final": True,
                 },

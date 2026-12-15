@@ -148,6 +148,12 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setActive(false);
 		}
 		function interruptReply(targetSegment?: number) {
+			// A late interrupt must not detach a newer reply or discard its draft.
+			if (
+				targetSegment !== undefined &&
+				(targetSegment < minReplySegment || targetSegment < lastReplySegment)
+			)
+				return;
 			const wasPlaying = speakingRef.current || replyActive;
 			playback?.interrupt();
 			speakingRef.current = false;

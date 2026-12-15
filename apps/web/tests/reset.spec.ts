@@ -168,6 +168,9 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 	await expect(
 		page.getByRole("region", { name: "Assistant replies" }),
 	).not.toContainText("Pre-reply cancelled text.");
+	await expect(
+		page.getByRole("region", { name: "Assistant replies" }),
+	).not.toContainText("Second cancelled");
 	await expect(state).toHaveText("Assistant speaking", { timeout: 9000 });
 	await expect(state).toHaveText("Listening", { timeout: 9000 });
 	expect(await page.evaluate(() => Reflect.get(window, "r5Tones"))).toEqual([
