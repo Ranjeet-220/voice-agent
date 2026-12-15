@@ -20,9 +20,12 @@ from assistant import (
     scoped_workspace,
     settings,
 )
+from sessions import register_session
+from sessions import router as sessions_router
 
 app = FastAPI(title="Voice Agent")
 app.include_router(router)
+app.include_router(sessions_router)
 
 
 class Health(BaseModel):
@@ -39,6 +42,7 @@ class RoomGrant(BaseModel):
     token: str
     greeting: str
     version: int
+    session_id: str
 
 
 def _issue_room_grant(response: Response, workspace: str) -> RoomGrant:
@@ -70,8 +74,20 @@ def _issue_room_grant(response: Response, workspace: str) -> RoomGrant:
     )
     pin_assistant(workspace, room, caller, snapshot)
     pin_hours(workspace, room, caller, schedule)
+    session_id = register_session(
+        workspace,
+        room,
+        caller,
+        mode="test",
+        assistant_version=snapshot.version,
+    )
     response.headers["Cache-Control"] = "no-store"
-    return RoomGrant(token=token, greeting=snapshot.greeting, version=snapshot.version)
+    return RoomGrant(
+        token=token,
+        greeting=snapshot.greeting,
+        version=snapshot.version,
+        session_id=session_id,
+    )
 
 
 @app.post("/room-grants", responses={401: {}, 403: {}, 503: {}})

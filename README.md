@@ -218,6 +218,14 @@ To run with separate businesses (`business-a` and `business-b`), set `WORKSPACE_
 - In the browser, choose the workspace under **Workspace**, enter its access code, and open **Business hours** to load and save `Unset`, `Open` (`HH:MM`–`HH:MM`), or `Closed` per weekday.
 - For the two-business browser check, start FastAPI with `WORKSPACE_ACCESS_CODES` for `business-a` and `business-b`, set `R6_TEST_CODE_A` and `R6_TEST_CODE_B` in `apps/web`, and run `npm test -- tests/hours.spec.ts`.
 
+## Reviewing test conversations (R7)
+
+Each room grant registers a `test`-mode session bound to its authorized workspace, room, and caller.
+
+- Completing a session via `complete_session(workspace, room, caller, ...)` in `services/api/sessions.py` or `POST /workspaces/{workspace}/sessions/{session_id}/end` records duration, end reason (`hangup`, `silence`, `time_limit`, `provider_failure`, `error`), and outcome (`answered`, `no_speech`, `failed`) once without caller identity, transcripts, instructions, or provider error details.
+- `GET /workspaces/{workspace}/sessions` returns private test records for that workspace only (`403` across workspaces) alongside `live_totals` aggregated strictly from `mode='live'` sessions so test conversations never alter live totals.
+- In the browser, open **Test conversations** and select **Load records** (or run `R7_TEST_CODE_A=... R7_TEST_CODE_B=... npm test -- tests/sessions.spec.ts`).
+
 ## Session completion (D7)
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` from the repository root. Run the local LiveKit check below to verify the worker leaves the room after hangup.

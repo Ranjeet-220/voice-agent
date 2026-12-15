@@ -110,6 +110,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sessions */
+        get: operations["list_sessions_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspace Sessions */
+        get: operations["list_workspace_sessions_workspaces__workspace__sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace}/sessions/{session_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End Workspace Session */
+        post: operations["end_workspace_session_workspaces__workspace__sessions__session_id__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -213,6 +264,17 @@ export interface components {
                 [key: string]: components["schemas"]["DayHours"] | null;
             };
         };
+        /** LiveTotals */
+        LiveTotals: {
+            /** Total Sessions */
+            total_sessions: number;
+            /** Total Duration Ms */
+            total_duration_ms: number;
+            /** Answered Sessions */
+            answered_sessions: number;
+            /** Failed Sessions */
+            failed_sessions: number;
+        };
         /** RoomGrant */
         RoomGrant: {
             /** Token */
@@ -221,6 +283,59 @@ export interface components {
             greeting: string;
             /** Version */
             version: number;
+            /** Session Id */
+            session_id: string;
+        };
+        /** SessionEndRequest */
+        SessionEndRequest: {
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "hangup" | "silence" | "time_limit" | "provider_failure" | "error";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "answered" | "no_speech" | "failed";
+            /** Duration Ms */
+            duration_ms: number;
+        };
+        /** SessionRecord */
+        SessionRecord: {
+            /** Id */
+            id: string;
+            /** Workspace */
+            workspace: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "test" | "live";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "hangup" | "silence" | "time_limit" | "provider_failure" | "error";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "answered" | "no_speech" | "failed";
+            /** Duration Ms */
+            duration_ms: number;
+            /** Assistant Version */
+            assistant_version: number;
+            /** Ended At */
+            ended_at: number;
+        };
+        /** SessionReview */
+        SessionReview: {
+            /** Workspace */
+            workspace: string;
+            live_totals: components["schemas"]["LiveTotals"];
+            /** Test Sessions */
+            test_sessions: components["schemas"]["SessionRecord"][];
         };
         /** Settings */
         Settings: {
@@ -707,6 +822,178 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_sessions_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Workspace"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionReview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_workspace_sessions_workspaces__workspace__sessions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Workspace"?: string | null;
+            };
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionReview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    end_workspace_session_workspaces__workspace__sessions__session_id__end_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Workspace"?: string | null;
+            };
+            path: {
+                workspace: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionEndRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRecord"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
