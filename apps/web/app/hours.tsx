@@ -81,6 +81,7 @@ export default function HoursEditor({
 	const [saved, setSaved] = useState<BusinessHours>();
 	const [draft, setDraft] = useState<DraftSchedule>(() => toDraft({}));
 	const [message, setMessage] = useState("");
+	const [conflict, setConflict] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [previewDay, setPreviewDay] = useState<DayKey>("sunday");
 	const [preview, setPreview] = useState<Preview>();
@@ -111,12 +112,18 @@ export default function HoursEditor({
 			setMessage("Enter your local access code first.");
 			return;
 		}
-		if (current.current) return;
+		if (current.current || (action === "save" && (!saved || conflict))) return;
+		setPreview(undefined);
 		const controller = new AbortController();
 		current.current = controller;
 		const options = {
 			params: { path: { workspace } },
-			headers: access ? { Authorization: `Bearer ${access}` } : undefined,
+			headers: {
+				...(access ? { Authorization: `Bearer ${access}` } : {}),
+				...(action === "save" && saved
+					? { "X-Hours-Version": String(saved.version) }
+					: {}),
+			},
 			signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
 			cache: "no-store" as const,
 		};
@@ -132,6 +139,8 @@ export default function HoursEditor({
 					},
 				);
 				setPreview(result.data);
+				if (saved && result.data && saved.version !== result.data.version)
+					setConflict(true);
 				if (!result.data)
 					setMessage("Preview unavailable. Check your access and try again.");
 				return;
@@ -144,6 +153,10 @@ export default function HoursEditor({
 							body: { days: payload },
 						});
 			if (!result.data) {
+				if (result.response.status === 409) {
+					setConflict(true);
+					return;
+				}
 				setMessage(
 					result.response.status === 401
 						? "Check your local access code."
@@ -156,7 +169,7 @@ export default function HoursEditor({
 				return;
 			}
 			setSaved(result.data);
-			if (action === "save") setPreview(undefined);
+			setConflict(false);
 			setDraft(toDraft(result.data.days));
 			setMessage(
 				action === "save" ? "Hours saved for new sessions." : "Hours loaded.",
@@ -275,12 +288,23 @@ export default function HoursEditor({
 					<div className="actions">
 						<button
 							type="button"
-							disabled={!dirty || invalid}
+							disabled={!dirty || invalid || conflict}
 							onClick={() => run("save")}
 						>
 							Save hours
 						</button>
-						{dirty && (
+						{conflict && (
+							<div role="alert">
+								<p>
+									Business hours changed elsewhere. Reloading replaces your
+									edits.
+								</p>
+								<button type="button" onClick={() => run("load")}>
+									Reload latest hours
+								</button>
+							</div>
+						)}
+						{dirty && !conflict && (
 							<button
 								type="button"
 								className="pilot-secondary"

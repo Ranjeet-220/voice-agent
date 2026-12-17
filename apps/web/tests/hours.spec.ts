@@ -146,13 +146,50 @@ test("two businesses persist separate hours and reject cross-workspace access", 
 	await page.getByRole("button", { name: "Load hours" }).click();
 	await expect(page.getByLabel("Sunday status")).toHaveValue("closed");
 
+	const preview = page.getByRole("button", { name: "Preview answer" });
+	const closed = page.getByText("We are closed on Sunday.");
+	await preview.click();
+	await expect(closed).toBeVisible();
+
 	await workspace.selectOption("business-b");
+	await expect(closed).toHaveCount(0);
 	await access.fill(codeB ?? "");
 	await page.getByText("Business hours").click();
 	await page.getByRole("button", { name: "Load hours" }).click();
 	await expect(page.getByLabel("Sunday status")).toHaveValue("open");
 	await expect(page.getByLabel("Sunday opens")).toHaveValue("11:00");
 	await expect(page.getByLabel("Sunday closes")).toHaveValue("16:00");
+	await page.getByLabel("Sunday status").selectOption("closed");
+	await preview.click();
+	await expect(
+		page.getByText("We are open on Sunday from 11 am to 4 pm."),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Discard edits" }).click();
+	await expect(page.getByLabel("Sunday status")).toHaveValue("open");
+	// Another editor saves while this page still has the original schedule.
+	const newHours = await page.request.put("/workspaces/business-b/hours", {
+		headers: { Authorization: `Bearer ${codeB}` },
+		data: { days: { sunday: { opens: "12:00", closes: "18:00" } } },
+	});
+	expect(newHours.ok()).toBe(true);
+	await page.getByLabel("Sunday opens").fill("10:00");
+	const save = page.getByRole("button", { name: "Save hours" });
+	await save.click();
+	await expect(page.locator("#pilot-hours").getByRole("alert")).toContainText(
+		"changed elsewhere",
+	);
+	await expect(page.getByLabel("Sunday opens")).toHaveValue("10:00");
+	await expect(save).toBeDisabled();
+	await page.getByRole("button", { name: "Reload latest hours" }).click();
+	await expect(page.getByLabel("Sunday opens")).toHaveValue("12:00");
+	await expect(page.getByLabel("Sunday closes")).toHaveValue("18:00");
+	await preview.click();
+	const latest = page.getByText("We are open on Sunday from 12 pm to 6 pm.");
+	await expect(latest).toBeVisible();
+	await page.route("**/hours/preview", (route) => route.abort());
+	await preview.click();
+	await expect(page.getByText(/Request failed/)).toBeVisible();
+	await expect(latest).toHaveCount(0);
 	expect(
 		await page.evaluate(() => document.documentElement.scrollWidth),
 	).toBeLessThanOrEqual(390);

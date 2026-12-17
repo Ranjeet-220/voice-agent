@@ -844,6 +844,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "X-Hours-Version"?: number | null;
                 "X-Workspace"?: string | null;
             };
             path?: never;
@@ -873,6 +874,13 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hours changed since the editor loaded them */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -954,6 +962,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "X-Hours-Version"?: number | null;
                 "X-Workspace"?: string | null;
             };
             path: {
@@ -985,6 +994,13 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hours changed since the editor loaded them */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

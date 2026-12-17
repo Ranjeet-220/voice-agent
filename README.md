@@ -255,6 +255,7 @@ To run with separate businesses (`business-a` and `business-b`), set `WORKSPACE_
 - Endpoints `/workspaces/{workspace}/hours`, `/workspaces/{workspace}/assistant`, `/workspaces/{workspace}/assistant/preview`, and `/workspaces/{workspace}/room-grants` authorize the bearer token to its single server-side workspace and return `403` when accessing another workspace.
 - Each room grant snapshots and pins that workspace's approved schedule in `room_hours` alongside `room_assistants`; the voice worker can read it via `room_hours(workspace, room, caller)` in `services/api/assistant.py`.
 - In the browser, choose the workspace under **Workspace**, enter its access code, and open **Business hours** to load and save `Unset`, `Open` (`HH:MM`–`HH:MM`), or `Closed` per weekday.
+- The editor sends the version it loaded in the `X-Hours-Version` header when saving. If someone else saved first, the API returns HTTP 409 and leaves the stored hours unchanged. Copy any edits you want to keep before selecting **Reload latest hours**. API clients can send version `0` for the first save. Omitting the header preserves unconditional updates for existing clients.
 - For the two-business browser check, start FastAPI with `WORKSPACE_ACCESS_CODES` for `business-a` and `business-b`, set `R6_TEST_CODE_A` and `R6_TEST_CODE_B` in `apps/web`, and run `npm test -- tests/hours.spec.ts`.
 
 ## Reviewing test conversations (R7)

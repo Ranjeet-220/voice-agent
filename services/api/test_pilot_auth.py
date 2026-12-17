@@ -97,6 +97,48 @@ class PilotAuthTests(TestCase):
             )
             self.assertEqual(self.owner.get("/auth/me").status_code, 404)
 
+    def test_business_hours_are_private_to_each_signed_in_owner(self) -> None:
+        self._sign_in()
+        provision_owner("second-owner", PASSWORD, [OTHER])
+        other = self.enterContext(TestClient(app, base_url=ORIGIN))
+        login = other.post(
+            "/auth/login",
+            headers=self.origin,
+            json={"username": "second-owner", "password": PASSWORD},
+        )
+        self.assertEqual(login.status_code, 200)
+        path_a = f"/workspaces/{WORKSPACE}/hours"
+        path_b = f"/workspaces/{OTHER}/hours"
+        closed = {"days": {"sunday": None}}
+        opened = {"days": {"sunday": {"opens": "11:00", "closes": "16:00"}}}
+        for client, own, schedule in (
+            (self.owner, path_a, closed),
+            (other, path_b, opened),
+        ):
+            saved = client.put(own, headers=self.origin, json=schedule)
+            self.assertEqual(saved.status_code, 200)
+
+        for client, foreign, replacement in (
+            (self.owner, path_b, closed),
+            (other, path_a, opened),
+        ):
+            with self.subTest(path=foreign):
+                self.assertEqual(client.get(foreign).status_code, 403)
+                write = client.put(foreign, headers=self.origin, json=replacement)
+                self.assertEqual(write.status_code, 403)
+                preview = client.post(
+                    f"{foreign}/preview", headers=self.origin, json={"day": "sunday"}
+                )
+                self.assertEqual(preview.status_code, 403)
+
+        for client, own, schedule in (
+            (self.owner, path_a, closed),
+            (other, path_b, opened),
+        ):
+            result = client.get(own).json()
+            self.assertEqual(result["days"], schedule["days"])
+            self.assertEqual(result["version"], 1)
+
     def test_login_scoped_owner_logout_revokes_cookie(self) -> None:
         token = self._sign_in()
         self.assertEqual(self.owner.get("/auth/me").json(), {"workspaces": [WORKSPACE]})

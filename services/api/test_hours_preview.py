@@ -87,3 +87,20 @@ class SavedHoursPreviewTests(TestCase):
             ).status_code,
             422,
         )
+
+    def test_stale_editor_cannot_overwrite_newer_hours(self) -> None:
+        path = "/workspaces/business-a/hours"
+        closed: dict[str, object] = {"days": {"sunday": None}}
+        opened: dict[str, object] = {
+            "days": {"sunday": {"opens": "11:00", "closes": "16:00"}}
+        }
+        for version, update, stale in [(0, closed, opened), (1, opened, closed)]:
+            headers = self.headers | {"X-Hours-Version": str(version)}
+            self.assertEqual(
+                self.client.put(path, headers=headers, json=update).status_code, 200
+            )
+            conflict = self.client.put(path, headers=headers, json=stale)
+            self.assertEqual(conflict.status_code, 409)
+            saved = self.client.get(path, headers=self.headers).json()
+            self.assertEqual(saved["days"], update["days"])
+            self.assertEqual(saved["version"], version + 1)

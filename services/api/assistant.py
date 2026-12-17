@@ -168,7 +168,11 @@ def settings(
 
 
 def hours(
-    workspace: str, update: HoursUpdate | None = None, *, db: Connection | None = None
+    workspace: str,
+    update: HoursUpdate | None = None,
+    *,
+    db: Connection | None = None,
+    expected_version: int | None = None,
 ) -> BusinessHours:
     with connection_scope(db) as conn:
         if conn.dialect == "sqlite":
@@ -183,12 +187,28 @@ def hours(
             serialized = json.dumps(
                 update.model_dump(mode="json")["days"], sort_keys=True
             )
-            conn.execute(
-                """INSERT INTO business_hours VALUES (?, 1, ?)
-                   ON CONFLICT(workspace) DO UPDATE SET version=business_hours.version+1,
-                   days_json=excluded.days_json""",
-                (workspace, serialized),
-            )
+            # Compare and write in one statement, including first-time setup.
+            if expected_version == 0:
+                result = conn.execute(
+                    """INSERT INTO business_hours VALUES (?, 1, ?)
+                       ON CONFLICT(workspace) DO NOTHING""",
+                    (workspace, serialized),
+                )
+            elif expected_version is not None:
+                result = conn.execute(
+                    """UPDATE business_hours SET version=version+1, days_json=?
+                       WHERE workspace=? AND version=?""",
+                    (serialized, workspace, expected_version),
+                )
+            else:
+                result = conn.execute(
+                    """INSERT INTO business_hours VALUES (?, 1, ?)
+                       ON CONFLICT(workspace) DO UPDATE SET version=business_hours.version+1,
+                       days_json=excluded.days_json""",
+                    (workspace, serialized),
+                )
+            if result.rowcount != 1:
+                raise HTTPException(409, "Hours changed. Reload before saving.")
         row = conn.execute(
             "SELECT version, days_json FROM business_hours WHERE workspace=?",
             (workspace,),
@@ -422,19 +442,37 @@ def read_workspace_hours(
     return read_hours(scoped_workspace(authorized, workspace), response)
 
 
-@router.put("/hours", responses={401: {}, 403: {}, 503: {}})
+HoursVersion = Annotated[
+    int | None, Header(alias="X-Hours-Version", ge=0, le=9_007_199_254_740_991)
+]
+HOURS_ERRORS: dict[int | str, dict[str, object]] = {
+    401: {},
+    403: {},
+    409: {"description": "Hours changed since the editor loaded them"},
+    503: {},
+}
+
+
+@router.put("/hours", responses=HOURS_ERRORS)
 def save_hours(
-    workspace: Workspace, body: HoursUpdate, response: Response
+    workspace: Workspace,
+    body: HoursUpdate,
+    response: Response,
+    version: HoursVersion = None,
 ) -> BusinessHours:
     response.headers["Cache-Control"] = "no-store"
-    return hours(workspace, body)
+    return hours(workspace, body, expected_version=version)
 
 
-@router.put("/workspaces/{workspace}/hours", responses={401: {}, 403: {}, 503: {}})
+@router.put("/workspaces/{workspace}/hours", responses=HOURS_ERRORS)
 def save_workspace_hours(
-    workspace: str, authorized: Workspace, body: HoursUpdate, response: Response
+    workspace: str,
+    authorized: Workspace,
+    body: HoursUpdate,
+    response: Response,
+    version: HoursVersion = None,
 ) -> BusinessHours:
-    return save_hours(scoped_workspace(authorized, workspace), body, response)
+    return save_hours(scoped_workspace(authorized, workspace), body, response, version)
 
 
 class HoursPreviewRequest(BaseModel):
