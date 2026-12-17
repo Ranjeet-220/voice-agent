@@ -236,3 +236,34 @@ test("a browser playback block can be retried on the same track", async ({
 		errors: ["NotAllowedError"],
 	});
 });
+
+test("a valid resume between subscriptions allows the next track to play", async ({
+	page,
+}) => {
+	await page.addScriptTag({
+		content: `window.makePlayback = ${createPlayback.toString()};`,
+	});
+	const result = await page.evaluate(async () => {
+		const make: typeof createPlayback = Reflect.get(window, "makePlayback");
+		const context = new AudioContext();
+		const audio = document.createElement("audio");
+		audio.play = async () => {};
+		const player = make(
+			audio,
+			() => {},
+			() => {},
+		);
+		const [track] = context
+			.createMediaStreamDestination()
+			.stream.getAudioTracks();
+		player.interrupt();
+		await player.resume();
+		const started = await player.play(track);
+		const attached = audio.srcObject !== null;
+		player.close();
+		track.stop();
+		await context.close();
+		return { started, attached };
+	});
+	expect(result).toEqual({ started: true, attached: true });
+});

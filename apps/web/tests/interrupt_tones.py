@@ -75,12 +75,20 @@ async def connect_agent(room_name: str) -> rtc.Room:
     return room
 
 
+async def wait_for_browser_exit(room: rtc.Room) -> None:
+    # Keep the agent connected until Reset or Stop ends the browser session.
+    left = asyncio.Event()
+    room.on("participant_disconnected", lambda *_: left.set())
+    if room.remote_participants:
+        await asyncio.wait_for(left.wait(), timeout=15)
+
+
 async def run_first_session(room_name: str) -> None:
     room = await connect_agent(room_name)
     try:
         async with aclosing(rtc.AudioSource(48000, 1)) as source:
             track = rtc.LocalAudioTrack.create_audio_track("reply-audio", source)
-            await room.local_participant.publish_track(track)
+            publication = await room.local_participant.publish_track(track)
             await send_tone(source, 0, 100)
             await send_json(
                 room,
@@ -93,6 +101,7 @@ async def run_first_session(room_name: str) -> None:
                 },
             )
             await send_tone(source, 600, 75)
+            await source.wait_for_playout()
             await send_json(room, "demo.control.v1", {"type": "interrupt"})
             # Delayed packets from the cancelled segment with higher revisions or stale resume must be ignored.
             await send_json(
@@ -138,6 +147,8 @@ async def run_first_session(room_name: str) -> None:
             await send_tone(source, 1000, 120)
             await send_tone(source, 0, 50)
             await source.wait_for_playout()
+            await wait_for_browser_exit(room)
+            await room.local_participant.unpublish_track(publication.sid)
     finally:
         await room.disconnect()
 
@@ -147,7 +158,7 @@ async def run_second_session(room_name: str) -> None:
     try:
         async with aclosing(rtc.AudioSource(48000, 1)) as source:
             track = rtc.LocalAudioTrack.create_audio_track("reply-audio", source)
-            await room.local_participant.publish_track(track)
+            publication = await room.local_participant.publish_track(track)
             await send_tone(source, 0, 100)
             # Interruption before the first reply packet must suppress late segment-1 text and stale resume.
             await send_json(
@@ -200,10 +211,12 @@ async def run_second_session(room_name: str) -> None:
                     "final": True,
                 },
             )
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.8)
             await send_tone(source, 800, 90)
             await send_tone(source, 0, 40)
             await source.wait_for_playout()
+            await wait_for_browser_exit(room)
+            await room.local_participant.unpublish_track(publication.sid)
     finally:
         await room.disconnect()
 
@@ -212,6 +225,8 @@ async def main() -> None:
     seen: set[str] = set()
     await run_first_session(await next_room(seen))
     await run_second_session(await next_room(seen))
+    # Give native LiveKit callbacks time to finish before Python exits.
+    await asyncio.sleep(0.5)
 
 
 if __name__ == "__main__":

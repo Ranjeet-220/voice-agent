@@ -50,7 +50,7 @@ async def main() -> None:
         await room.connect(URL, token, options=rtc.RoomOptions(auto_subscribe=False))
         async with aclosing(rtc.AudioSource(48000, 1)) as source:
             track = rtc.LocalAudioTrack.create_audio_track("two-tones", source)
-            await room.local_participant.publish_track(track)
+            publication = await room.local_participant.publish_track(track)
             for frequency, frames in [(0, 65), (600, 55), (0, 60), (1000, 55), (0, 60)]:
                 samples = (
                     round(6000 * math.sin(math.tau * frequency * i / 48000))
@@ -60,8 +60,11 @@ async def main() -> None:
                 for _ in range(frames):
                     await source.capture_frame(frame)
             await source.wait_for_playout()
+            await room.local_participant.unpublish_track(publication.sid)
     finally:
         await room.disconnect()
+        # Give native LiveKit callbacks time to finish before Python exits.
+        await asyncio.sleep(0.5)
 
 
 if __name__ == "__main__":

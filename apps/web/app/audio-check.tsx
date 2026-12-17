@@ -116,7 +116,6 @@ export default function AudioCheck({
 		let minReplySegment = 1;
 		let replyActive = false;
 		let replyRevision = 0;
-		let replyFloor = 0;
 		let sessionId: string | undefined;
 		let connectedAt: number | undefined;
 		let timer: ReturnType<typeof setTimeout>;
@@ -132,6 +131,12 @@ export default function AudioCheck({
 			// The worker ends calls first; this is only a client-side safety net.
 			timer = setTimeout(() => stop(endStatus(), "time_limit"), 135000);
 			setListening(true);
+		}
+		async function resumePlayback() {
+			if (!(await playback?.resume()) || controller.signal.aborted) return;
+			// The first subscription may have arrived while playback was interrupted.
+			agentReady = true;
+			beginConnectedCall();
 		}
 		function endStatus() {
 			if (!agentReady) return "Assistant did not connect. Start again.";
@@ -216,7 +221,6 @@ export default function AudioCheck({
 			speakingRef.current = false;
 			setSpeaking(false);
 			replyActive = false;
-			replyFloor = replyRevision;
 			const blockedSegment = Math.max(
 				lastReplySegment,
 				targetSegment ?? (wasPlaying ? 1 : 0),
@@ -346,7 +350,7 @@ export default function AudioCheck({
 				)
 					return;
 				if (lastReplySegment >= minReplySegment) {
-					void playback?.resume();
+					void resumePlayback();
 				}
 			});
 			room.on(RoomEvent.DataReceived, (bytes, sender, _, topic) => {
@@ -361,7 +365,7 @@ export default function AudioCheck({
 							event.segment !== undefined
 								? event.segment >= minReplySegment
 								: lastReplySegment >= minReplySegment;
-						if (valid) void playback?.resume();
+						if (valid) void resumePlayback();
 					} else if (event.action === "answered") {
 						const valid =
 							event.segment === undefined || event.segment >= minReplySegment;
@@ -378,14 +382,15 @@ export default function AudioCheck({
 					const item = decodeCaption(bytes);
 					if (
 						!item ||
-						item.revision <= replyFloor ||
+						item.revision <= replyRevision ||
+						item.segment < lastReplySegment ||
 						item.segment < minReplySegment
 					)
 						return;
-					lastReplySegment = Math.max(lastReplySegment, item.segment);
-					replyRevision = Math.max(replyRevision, item.revision);
+					lastReplySegment = item.segment;
+					replyRevision = item.revision;
 					replyActive = !item.final;
-					if (playback?.isInterrupted()) void playback.resume();
+					if (playback?.isInterrupted()) void resumePlayback();
 					setReplies((lines) => updateCaptions(lines, item));
 					setMessage("Reply received.");
 					return;

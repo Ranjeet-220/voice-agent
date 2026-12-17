@@ -128,9 +128,10 @@ export function createPlayback(
 			}
 		},
 		async resume() {
-			if (closed || !active || !interrupted || active.readyState === "ended")
-				return false;
+			if (closed || !interrupted) return false;
+			// A valid resume can arrive before LiveKit delivers the next track.
 			interrupted = false;
+			if (!active || active.readyState === "ended") return false;
 			return attach(active);
 		},
 		isInterrupted() {

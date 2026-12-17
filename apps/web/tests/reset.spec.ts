@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("reset clears active connection state, releases microphone, and reconnects", async ({
+test("reset releases a late microphone grant and allows a new attempt", async ({
 	page,
 }) => {
 	let grantCalls = 0;
@@ -25,15 +25,17 @@ test("reset clears active connection state, releases microphone, and reconnects"
 		await route.fulfill({ status: 401 });
 	});
 	await page.addInitScript(() => {
-		navigator.mediaDevices.getUserMedia = async () => {
-			const context = new AudioContext();
-			await context.resume();
-			const stream = context.createMediaStreamDestination().stream;
-			for (const track of stream.getAudioTracks()) {
-				Object.assign(window, { testMic: track });
-			}
-			return stream;
-		};
+		navigator.mediaDevices.getUserMedia = () =>
+			new Promise<MediaStream>((resolve) => {
+				Object.assign(window, {
+					allowMic: () => {
+						const context = new AudioContext();
+						const stream = context.createMediaStreamDestination().stream;
+						Object.assign(window, { testMic: stream.getAudioTracks()[0] });
+						resolve(stream);
+					},
+				});
+			});
 	});
 	await page.goto("/");
 	await expect(page.getByRole("heading")).toHaveText("API connected");
@@ -42,8 +44,14 @@ test("reset clears active connection state, releases microphone, and reconnects"
 		.fill("demo-code-placeholder-32-chars!!");
 	const start = page.getByRole("button", { name: "Start" });
 	await start.click();
-	await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
+	await page.waitForFunction(
+		() => typeof Reflect.get(window, "allowMic") === "function",
+	);
 	await page.getByRole("button", { name: "Reset" }).click();
+	await page.evaluate(() => Reflect.get(window, "allowMic")());
+	await expect
+		.poll(() => page.evaluate(() => Reflect.get(window, "testMic").readyState))
+		.toBe("ended");
 	await expect(
 		page.getByText(/Conversation reset\.|Start to share your microphone/),
 	).toBeVisible();
@@ -54,10 +62,6 @@ test("reset clears active connection state, releases microphone, and reconnects"
 	await expect(
 		page.getByRole("region", { name: "Assistant replies" }),
 	).toHaveCount(0);
-	const micState = await page.evaluate(
-		() => Reflect.get(window, "testMic")?.readyState,
-	);
-	if (micState !== undefined) expect(micState).toBe("ended");
 	if (await page.getByRole("button", { name: "Reset" }).isVisible()) {
 		await page.getByRole("button", { name: "Reset" }).click();
 		await expect(
@@ -160,6 +164,20 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 		await page.evaluate(() => Reflect.get(window, "testMic").readyState),
 	).toBe("ended");
 	await expect(start).toBeEnabled();
+	// Interrupt the first attachment before play() resolves on reconnect.
+	await page.evaluate(() => {
+		const output = document.querySelector("audio");
+		if (!output) throw new Error("Missing audio output");
+		const play = output.play.bind(output);
+		output.play = async () => {
+			output.play = play;
+			await play();
+			if (output.paused) return;
+			await new Promise<void>((resolve) =>
+				output.addEventListener("pause", () => resolve(), { once: true }),
+			);
+		};
+	});
 	await start.click();
 	await expect(state).toHaveText("Listening", { timeout: 15000 });
 	await expect(
