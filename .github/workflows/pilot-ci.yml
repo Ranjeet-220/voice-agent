@@ -1,0 +1,140 @@
+name: Voice pilot CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: services/**/requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install fixed Python service requirements
+        run: >-
+          python -m pip install
+          -r services/api/requirements.txt
+          -r services/api/requirements-postgres.txt
+          -r services/voice-engine/requirements.txt
+      - name: API and voice fixtures (no provider secrets)
+        run: |
+          python -m pip check
+          python -m unittest discover -s services/api -p 'test_*.py'
+          (
+            cd services/voice-engine
+            python -m unittest check_dialogue check_hours check_gemini_hours check_replies check_session_end check_synthesis check_transcription check_voice_integration test_replay
+          )
+      - name: Web lint, types, and build
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm run build
+          npx playwright install --with-deps chrome
+      - name: Browser offline and mocked-audio checks
+        working-directory: apps/web
+        env:
+          EXPECT_OFFLINE: "1"
+        run: npm test
+      - name: Owner/caller browser test through API (mocked LiveKit transport)
+        env:
+          ASSISTANT_DB: ${{ runner.temp }}/pilot-browser.sqlite3
+          VOICE_ACCESS_MODE: pilot
+          VOICE_PILOT_ORIGIN: http://127.0.0.1:41327
+          VOICE_PILOT_COOKIE_SECURE: "0"
+          LIVEKIT_PUBLIC_URL: wss://audio.pilot.invalid
+          LIVEKIT_API_KEY: fixture-not-a-real-key
+        run: |
+          set -euo pipefail
+          export PILOT_TEST_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export LIVEKIT_API_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          PYTHONPATH=services/api python -c 'import os; from pilot_auth import provision_owner; provision_owner("owner-a", os.environ["PILOT_TEST_PASSWORD"], ["business-a"])'
+          python -m uvicorn main:app --app-dir services/api --host 127.0.0.1 --port 8000 --no-access-log &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/ready >/dev/null
+          npm --prefix apps/web test -- tests/pilot.spec.ts
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: voice_fixture
+          POSTGRES_PASSWORD: runner-only-synthetic-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U voice_fixture -d postgres"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: services/api/requirements*.txt
+      - name: Exercise real PostgreSQL migration, tenant isolation, and rollback
+        env:
+          VOICE_TEST_DATABASE_URL: postgresql://voice_fixture:runner-only-synthetic-password@127.0.0.1:5432/voice_pilot_test
+          VOICE_TEST_FAILURE_URL: postgresql://voice_fixture:runner-only-synthetic-password@127.0.0.1:5432/voice_pilot_failure
+        run: |
+          python -m pip install -r services/api/requirements.txt -r services/api/requirements-postgres.txt
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          import psycopg
+          from psycopg import sql
+
+          target = urlsplit(os.environ["VOICE_TEST_DATABASE_URL"])
+          assert target.hostname == "127.0.0.1" and target.port == 5432
+          with psycopg.connect(target._replace(path="/postgres").geturl(), autocommit=True) as db:
+              for name in ("voice_pilot_test", "voice_pilot_failure"):
+                  db.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+          PY
+          python services/api/check_postgres.py
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      POSTGRES_PASSWORD: 7075e26e52b54910913bf93d0c532400
+      VOICE_DB_RUNTIME_PASSWORD: 8b371a6ee2ef8f992a28c7209f3acd0b
+      LIVEKIT_API_KEY: fixture-not-a-real-key
+      LIVEKIT_API_SECRET: fixture-not-a-real-secret-0000000000
+      LIVEKIT_PUBLIC_URL: wss://audio.pilot.invalid
+      LIVEKIT_URL: wss://audio.pilot.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose and build app images without provider access
+        run: |
+          docker compose config --quiet
+          docker compose build migrate api worker web
+      - name: Smoke-test migrations, API readiness and protected dashboard in containers
+        run: |
+          set -euo pipefail
+          trap 'docker compose down --volumes' EXIT
+          docker compose up -d --no-build web
+          curl --fail --silent --show-error --retry 24 --retry-all-errors --retry-delay 2 \
+            -D "$RUNNER_TEMP/voice-pilot-http" -o /dev/null http://127.0.0.1:3000/api/health
+          grep -Eiq '^x-voice-access-mode:[[:space:]]*pilot[[:space:]]*$' "$RUNNER_TEMP/voice-pilot-http"

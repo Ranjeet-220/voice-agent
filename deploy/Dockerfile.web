@@ -1,0 +1,21 @@
+FROM node:24-bookworm-slim AS dependencies
+WORKDIR /app/apps/web
+COPY apps/web/package*.json ./
+RUN npm ci --no-audit --no-fund
+
+FROM dependencies AS build
+ARG VOICE_API_ORIGIN=http://api:8000
+ENV NEXT_TELEMETRY_DISABLED=1 VOICE_API_ORIGIN=${VOICE_API_ORIGIN}
+COPY apps/web/next.config.ts apps/web/server-api.ts apps/web/tsconfig.json ./
+COPY apps/web/app ./app
+COPY packages/api-client /app/packages/api-client
+RUN npm run build && npm prune --omit=dev --no-audit --no-fund
+
+FROM node:24-bookworm-slim AS web
+ARG VOICE_API_ORIGIN=http://api:8000
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 VOICE_API_ORIGIN=${VOICE_API_ORIGIN}
+WORKDIR /app/apps/web
+COPY --from=build --chown=node:node /app/apps/web/ ./
+COPY --from=build --chown=node:node /app/packages/ /app/packages/
+USER node
+CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]

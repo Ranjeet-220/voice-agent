@@ -1,8 +1,30 @@
 # Voice Agent
 
-We’re building an AI receptionist you can talk to in a browser. The first demo will let you ask about opening hours, interrupt the answer and hear the corrected reply.
+An invite-only browser receptionist for small businesses. Owners sign in,
+save weekly opening hours, preview an answer without a microphone, and share
+a short-lived caller link. Callers do not need an account and cannot see the
+owner dashboard.
 
-**Start here:** [AGENTS.md](AGENTS.md) contains the team rules, task list and progress. Open this repository in your coding assistant and say **“Start my next task.”** If the assistant asks who you are, reply with Dhananjay or Ranjeet.
+**Start here:** [Deploy the private pilot](docs/deploy.md) or use the
+[local pilot guide](docs/saas-pilot.md). The sections below explain the
+developer fixtures; they are not all required to start the packaged pilot.
+
+## What the pilot does
+
+- A responsive owner dashboard and a focused browser call page, with private
+  workspace controls and sortable test-call history.
+- Approved weekly hours, saved-hours preview, and per-business call limits.
+- Keyless mock calls for setup. Live speech uses Deepgram and Gemini only when
+  explicitly configured. It answers approved hours questions in Hindi and
+  Indian English; it does not take bookings or make outbound calls.
+- PostgreSQL support for staging, plus a read-only SQLite importer and a local
+  SQLite demo. The app stores call metadata, not raw audio or transcripts.
+
+Before admitting real callers, verify the hosted browser flow with a real
+microphone on a phone outside the deployment network. Telephone numbers,
+customer subscriptions, and billing are not included.
+
+For team ownership and historical fixture checks, see [AGENTS.md](AGENTS.md).
 
 ## Assistant settings and streamed preview
 

@@ -1,0 +1,28 @@
+FROM python:3.11-slim-bookworm AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+WORKDIR /app
+RUN groupadd --system --gid 10001 voice \
+    && useradd --system --uid 10001 --gid voice --create-home voice
+COPY services/api/requirements.txt services/api/requirements-postgres.txt /app/services/api/
+RUN python -m pip install -r services/api/requirements.txt -r services/api/requirements-postgres.txt
+
+FROM runtime AS api
+COPY deploy/prepare-storage.py /app/deploy/prepare-storage.py
+COPY services/api/*.py /app/services/api/
+COPY services/api/migrations/*.sql /app/services/api/migrations/
+USER voice
+CMD ["python", "-m", "uvicorn", "main:app", "--app-dir", "services/api", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+
+FROM runtime AS worker
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libgomp1 tzdata \
+    && rm -rf /var/lib/apt/lists/*
+COPY services/voice-engine/requirements.txt /app/services/voice-engine/
+RUN python -m pip install -r services/api/requirements.txt -r services/api/requirements-postgres.txt -r services/voice-engine/requirements.txt
+COPY services/api/*.py /app/services/api/
+COPY services/api/migrations/*.sql /app/services/api/migrations/
+COPY services/voice-engine/*.py /app/services/voice-engine/
+COPY deploy/start-worker.sh /app/deploy/start-worker.sh
+RUN sed -i 's/\r$//' /app/deploy/start-worker.sh
+USER voice
+CMD ["/bin/sh", "/app/deploy/start-worker.sh"]
