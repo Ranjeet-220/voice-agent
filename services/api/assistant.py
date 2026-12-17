@@ -435,3 +435,53 @@ def save_workspace_hours(
     workspace: str, authorized: Workspace, body: HoursUpdate, response: Response
 ) -> BusinessHours:
     return save_hours(scoped_workspace(authorized, workspace), body, response)
+
+
+class HoursPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    day: DayName
+
+
+class SavedHoursPreview(BaseModel):
+    day: DayName
+    status: Literal["open", "closed", "unconfirmed"]
+    answer: str
+    version: int
+
+
+def _display_hour(value: str) -> str:
+    hour, minutes = map(int, value.split(":"))
+    clock = str(hour % 12 or 12)
+    if minutes:
+        clock = f"{clock}:{minutes:02}"
+    return f"{clock} {'am' if hour < 12 else 'pm'}"
+
+
+@router.post("/workspaces/{workspace}/hours/preview")
+def preview_saved_hours(
+    workspace: str,
+    request: HoursPreviewRequest,
+    authorized: Workspace,
+    response: Response,
+) -> SavedHoursPreview:
+    saved = hours(scoped_workspace(authorized, workspace))
+    day = request.day
+    window = saved.days.get(day)
+    label = day.capitalize()
+    status: Literal["open", "closed", "unconfirmed"]
+    if day not in saved.days:
+        status = "unconfirmed"
+        answer = f"Hours for {label} are not confirmed."
+    elif window is None:
+        status = "closed"
+        answer = f"We are closed on {label}."
+    else:
+        status = "open"
+        answer = (
+            f"We are open on {label} from {_display_hour(window.opens)} "
+            f"to {_display_hour(window.closes)}."
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return SavedHoursPreview(
+        day=day, status=status, answer=answer, version=saved.version
+    )

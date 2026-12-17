@@ -110,6 +110,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{workspace}/hours/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Saved Hours */
+        post: operations["preview_saved_hours_workspaces__workspace__hours_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -371,6 +388,14 @@ export interface components {
              */
             status: "ok";
         };
+        /** HoursPreviewRequest */
+        HoursPreviewRequest: {
+            /**
+             * Day
+             * @enum {string}
+             */
+            day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+        };
         /** HoursUpdate */
         HoursUpdate: {
             /** Days */
@@ -406,6 +431,23 @@ export interface components {
             version: number;
             /** Session Id */
             session_id: string;
+        };
+        /** SavedHoursPreview */
+        SavedHoursPreview: {
+            /**
+             * Day
+             * @enum {string}
+             */
+            day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "closed" | "unconfirmed";
+            /** Answer */
+            answer: string;
+            /** Version */
+            version: number;
         };
         /** SessionEndRequest */
         SessionEndRequest: {
@@ -963,6 +1005,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    preview_saved_hours_workspaces__workspace__hours_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Workspace"?: string | null;
+            };
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoursPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedHoursPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

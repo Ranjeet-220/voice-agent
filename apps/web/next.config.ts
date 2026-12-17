@@ -4,6 +4,26 @@ import { apiOrigin } from "./server-api";
 
 const config: NextConfig = {
 	devIndicators: false,
+	async headers() {
+		return [
+			{
+				source: "/:path*",
+				headers: [
+					{ key: "X-Content-Type-Options", value: "nosniff" },
+					{ key: "Referrer-Policy", value: "no-referrer" },
+					{ key: "X-Frame-Options", value: "DENY" },
+					{
+						key: "Content-Security-Policy",
+						value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+					},
+					{
+						key: "Permissions-Policy",
+						value: "camera=(), geolocation=(), microphone=(self)",
+					},
+				],
+			},
+		];
+	},
 	async rewrites() {
 		const origin = apiOrigin();
 		return [
@@ -40,6 +60,10 @@ const config: NextConfig = {
 			{
 				source: "/workspaces/:workspace/hours",
 				destination: `${origin}/workspaces/:workspace/hours`,
+			},
+			{
+				source: "/workspaces/:workspace/hours/preview",
+				destination: `${origin}/workspaces/:workspace/hours/preview`,
 			},
 			{
 				source: "/workspaces/:workspace/room-grants",

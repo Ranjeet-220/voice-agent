@@ -9,7 +9,10 @@ test("owner and caller have separate permissions through the running web app", a
 	test.skip(!password || !baseURL, "Requires the private pilot fixture");
 	const origin = baseURL ?? "";
 	const headers = { Origin: origin };
-	await page.goto("/");
+	await page.setViewportSize({ width: 390, height: 850 });
+	const loginPage = await page.goto("/");
+	expect(loginPage?.headers()["referrer-policy"]).toBe("no-referrer");
+	expect(loginPage?.headers()["x-frame-options"]).toBe("DENY");
 	await expect(
 		page.getByRole("heading", { name: "Owner sign-in" }),
 	).toBeVisible();
@@ -24,6 +27,29 @@ test("owner and caller have separate permissions through the running web app", a
 		"business-a",
 	]);
 	await expect(page.getByLabel("Local access code")).toHaveCount(0);
+	for (const width of [390, 1440]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth),
+		).toBeLessThanOrEqual(width);
+	}
+	const saved = await page.request.put("/workspaces/business-a/hours", {
+		headers,
+		data: { days: { sunday: { opens: "11:00", closes: "16:30" } } },
+	});
+	expect(saved.status()).toBe(200);
+	const preview = await page.request.post(
+		"/workspaces/business-a/hours/preview",
+		{
+			headers,
+			data: { day: "sunday" },
+		},
+	);
+	expect(preview.status()).toBe(200);
+	expect(await preview.json()).toMatchObject({
+		status: "open",
+		answer: "We are open on Sunday from 11 am to 4:30 pm.",
+	});
 	const cookies = await page.context().cookies();
 	expect(
 		cookies.some(
@@ -49,7 +75,10 @@ test("owner and caller have separate permissions through the running web app", a
 	expect(url.pathname).toBe("/call");
 	expect(url.search).toBe("");
 
-	const caller = await browser.newContext({ baseURL: origin });
+	const caller = await browser.newContext({
+		baseURL: origin,
+		viewport: { width: 390, height: 850 },
+	});
 	try {
 		const callPage = await caller.newPage();
 		let grantRequests = 0;
@@ -65,6 +94,9 @@ test("owner and caller have separate permissions through the running web app", a
 		).toBeVisible();
 		await expect(callPage.getByText("Assistant settings")).toHaveCount(0);
 		await expect(callPage.getByLabel("Workspace")).toHaveCount(0);
+		expect(
+			await callPage.evaluate(() => document.documentElement.scrollWidth),
+		).toBeLessThanOrEqual(390);
 		await expect(
 			callPage.getByRole("button", { name: "Create new caller link" }),
 		).toHaveCount(0);
