@@ -58,15 +58,34 @@ test("partials replace, final lines survive replays and late updates", () => {
 });
 
 test("denied microphone access returns to Start", async ({ page }) => {
-	const code = process.env.DEMO_ACCESS_CODE;
-	test.skip(!code, "Requires local audio demo");
+	const code = "synthetic-mic-denial-fixture";
+	await page.route("**/api/health", (route) =>
+		route.fulfill({
+			status: 204,
+			headers: { "X-Voice-Access-Mode": "demo" },
+		}),
+	);
+	await page.route("**/room-grants", (route) =>
+		route.fulfill({
+			json: {
+				token: "not-a-livekit-token",
+				server_url: "ws://127.0.0.1:7880",
+				greeting: "Fixture",
+				version: 1,
+				session_id: "fixture",
+			},
+		}),
+	);
+	await page.route("**/sessions/*/end", (route) =>
+		route.fulfill({ status: 200 }),
+	);
 	await page.addInitScript(() => {
 		navigator.mediaDevices.getUserMedia = async () => {
 			throw new DOMException("Denied", "NotAllowedError");
 		};
 	});
 	await page.goto("/");
-	await page.getByLabel("Local access code").fill(code ?? "");
+	await page.getByLabel("Local access code").fill(code);
 	const start = page.getByRole("button", { name: "Start" });
 	await start.click();
 	await expect(page.getByText(/Microphone blocked/)).toBeVisible({

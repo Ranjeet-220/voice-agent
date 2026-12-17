@@ -305,17 +305,17 @@ export default function AudioCheck({
 			if (controller.signal.aborted) return;
 			if (!data) {
 				stop(
-					audience.kind === "caller"
-						? response.status === 429
-							? "This assistant is busy. Try again later."
-							: "This call link could not start a call. Ask the business for a fresh link."
-						: response.status === 401
-							? audience.kind === "owner"
-								? "Your session expired. Sign in again."
-								: "Check your local access code."
-							: response.status === 403
-								? "Access denied for this workspace."
-								: "Audio is unavailable. Check the API configuration.",
+					response.status === 429
+						? "This business is busy or has reached its test-call limit. Try again later."
+						: audience.kind === "caller"
+							? "This call link could not start a call. Ask the business for a fresh link."
+							: response.status === 401
+								? audience.kind === "owner"
+									? "Your session expired. Sign in again."
+									: "Check your local access code."
+								: response.status === 403
+									? "Access denied for this workspace."
+									: "Audio is unavailable. Check the API configuration.",
 					"error",
 					"failed",
 				);
@@ -489,6 +489,30 @@ export default function AudioCheck({
 	}
 	return (
 		<div className="audio-check">
+			{audience.kind === "owner" && (
+				<div id="pilot-call" className="pilot-block-heading">
+					<span className="pilot-step">01</span>
+					<div>
+						<strong>Test call</strong>
+						<p>Try the same browser call your customers will use.</p>
+						<button
+							type="button"
+							className="pilot-secondary pilot-shortcut"
+							onClick={() => {
+								const panel = document.querySelector<HTMLDetailsElement>(
+									"#pilot-hours details",
+								);
+								if (panel) {
+									panel.open = true;
+									panel.querySelector("select")?.focus();
+								}
+							}}
+						>
+							Try without a microphone
+						</button>
+					</div>
+				</div>
+			)}
 			{audience.kind !== "caller" && (
 				<>
 					<label htmlFor="workspace">Workspace</label>
@@ -628,25 +652,31 @@ export default function AudioCheck({
 				</section>
 			)}
 			{audience.kind !== "caller" && (
-				<div hidden={active}>
+				<div hidden={active} className="pilot-tools">
 					{audience.kind === "owner" && (
-						<CallerLink key={workspace} workspace={workspace} />
+						<div id="pilot-access">
+							<CallerLink key={workspace} workspace={workspace} />
+						</div>
 					)}
 					<AssistantEditor
 						key={`assistant-${workspace}-${epoch}`}
 						code={demoCode}
 						workspace={workspace}
 					/>
-					<HoursEditor
-						key={`hours-${workspace}-${epoch}`}
-						code={demoCode}
-						workspace={workspace}
-					/>
-					<SessionsReview
-						key={`sessions-${workspace}-${epoch}`}
-						code={demoCode}
-						workspace={workspace}
-					/>
+					<div id="pilot-hours">
+						<HoursEditor
+							key={`hours-${workspace}-${epoch}`}
+							code={demoCode}
+							workspace={workspace}
+						/>
+					</div>
+					<div id="pilot-history">
+						<SessionsReview
+							key={`sessions-${workspace}-${epoch}`}
+							code={demoCode}
+							workspace={workspace}
+						/>
+					</div>
 				</div>
 			)}
 			<audio ref={audio}>

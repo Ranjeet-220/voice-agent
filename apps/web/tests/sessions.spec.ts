@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 test("test conversations display privately per workspace and exclude live totals (mocked API)", async ({
@@ -26,6 +27,16 @@ test("test conversations display privately per workspace and exclude live totals
 					duration_ms: 2400,
 					assistant_version: 1,
 					ended_at: 1765800000,
+				},
+				{
+					id: "sess-a2",
+					workspace: "business-a",
+					mode: "test",
+					reason: "provider_failure",
+					outcome: "failed",
+					duration_ms: 5100,
+					assistant_version: 2,
+					ended_at: 1765790000,
 				},
 			],
 		},
@@ -88,8 +99,22 @@ test("test conversations display privately per workspace and exclude live totals
 		"2 live sessions · 45.0 s · 2 answered · 0 failed",
 	);
 	const listA = page.getByRole("region", { name: "Test sessions" });
-	await expect(listA).toContainText("2.4 s · hangup · answered");
-	await expect(listA).not.toContainText("silence");
+	await expect(listA).toContainText("2.4 s · Call ended · Answered");
+	await expect(listA).not.toContainText("Idle timeout");
+	await page.getByLabel("Sort calls").selectOption("longest");
+	await expect(listA.locator(".session-item").first()).toContainText("5.1 s");
+	await page.getByLabel("Outcome").selectOption("failed");
+	await expect(listA.locator(".session-item")).toHaveCount(1);
+	const downloadPromise = page.waitForEvent("download");
+	await page.getByRole("button", { name: "Export CSV" }).click();
+	const file = await (await downloadPromise).path();
+	const csv = await readFile(file, "utf8");
+	expect(csv).toContain(
+		"ended_at_utc,duration_ms,reason,outcome,assistant_version",
+	);
+	expect(csv).toContain('"5100","provider_failure","failed"');
+	expect(csv).not.toContain("2400");
+	expect(csv).not.toContain("code-a-for-business-a");
 
 	await workspace.selectOption("business-b");
 	await page.getByText("Test conversations").click();
@@ -105,7 +130,7 @@ test("test conversations display privately per workspace and exclude live totals
 		"0 live sessions",
 	);
 	const listB = page.getByRole("region", { name: "Test sessions" });
-	await expect(listB).toContainText("1.1 s · silence · no_speech");
+	await expect(listB).toContainText("1.1 s · Idle timeout · No speech");
 	await expect(listB).not.toContainText("2.4 s");
 	expect(
 		await page.evaluate(() => document.documentElement.scrollWidth),

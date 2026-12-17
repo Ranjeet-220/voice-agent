@@ -53,3 +53,20 @@
 - Before allowing unrelated customers or adding paid calls, implement abuse and
   spend limits, usage metering and reconciliation, retention/deletion policy,
   consent and admin controls, and alerts for failed calls and provider costs.
+
+## Release candidate verification
+
+- Next.js production build, TypeScript and Biome succeeded. Browser checks
+  covered owner/caller isolation, sign-out, link rotation, saved-hours preview,
+  scoped CSV export and phone/desktop widths.
+- 49 API tests passed. A disposable PostgreSQL 17.12 instance passed both
+  integration cases: consecutive migrations, backup import, rollback, workspace
+  isolation, and shared admission. The deployment bootstrap was also exercised
+  on PostgreSQL: the runtime role could read migration markers and write app
+  settings but could not create tables or update migration records.
+- Offline voice tests passed. A Windows Chrome/LiveKit smoke test used synthetic
+  audio to interrupt an answer and check two different workspaces, without
+  calling any paid speech or model providers.
+- Compose configuration validated with dummy credentials. The full Compose
+  image startup and a real microphone call to a hosted HTTPS deployment were
+  not executed. Run the acceptance gates above before opening a pilot.

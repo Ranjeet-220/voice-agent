@@ -231,7 +231,7 @@ try {
 		.waitFor({ timeout: 10000 });
 	await page
 		.getByRole("region", { name: "Test sessions" })
-		.getByText(/hangup · answered/)
+		.getByText(/Call ended · Answered/)
 		.waitFor({ timeout: 10000 });
 
 	// 4. Call Business B: Saturday -> interrupt -> Sunday 11 am to 4 pm -> Reset -> isolated records.
@@ -306,7 +306,7 @@ try {
 		.waitFor({ timeout: 10000 });
 	await page
 		.getByRole("region", { name: "Test sessions" })
-		.getByText(/hangup · answered/)
+		.getByText(/Call ended · Answered/)
 		.waitFor({ timeout: 10000 });
 
 	assert(pageErrors.length === 0, `Page errors: ${pageErrors.join("; ")}`);

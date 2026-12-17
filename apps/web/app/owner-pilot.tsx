@@ -8,6 +8,7 @@ import {
 	useState,
 } from "react";
 import AudioCheck from "./audio-check";
+import { PilotBrand, SignalCard } from "./pilot-chrome";
 
 type Owner = { workspaces: string[] };
 
@@ -114,22 +115,60 @@ export default function OwnerPilot({
 	}
 
 	return (
-		<main>
-			<header>Voice Agent</header>
-			<section>
-				<h1>{owner ? "Business dashboard" : "Owner sign-in"}</h1>
-				{!online && (
-					<button type="button" onClick={onRetry}>
-						Retry connection
-					</button>
-				)}
-				{owner === undefined ? (
-					<p aria-live="polite">Checking your session.</p>
-				) : owner ? (
-					<>
-						<button type="button" onClick={signOut} disabled={busy}>
+		<main
+			className={`pilot-shell ${owner ? "pilot-dashboard" : "pilot-entry"}`}
+		>
+			<PilotBrand />
+			{owner ? (
+				<div className="pilot-dashboard-grid">
+					<aside className="pilot-rail" aria-label="Dashboard sections">
+						<p className="pilot-eyebrow">WORKSPACE</p>
+						<strong>Owner console</strong>
+						<nav aria-label="Owner console">
+							<a href="#pilot-call">Test call</a>
+							<a href="#pilot-access">Caller links</a>
+							<a href="#pilot-hours">Business hours</a>
+							<a href="#pilot-history">Conversation history</a>
+						</nav>
+						<p>
+							Changes apply to new calls. In-progress calls keep their saved
+							settings.
+						</p>
+						<button
+							type="button"
+							className="pilot-secondary"
+							onClick={signOut}
+							disabled={busy}
+						>
 							Sign out
 						</button>
+					</aside>
+					<section className="pilot-panel pilot-console">
+						<div className="pilot-panel-heading">
+							<div>
+								<p className="pilot-eyebrow">YOUR RECEPTIONIST</p>
+								<h1>Business dashboard</h1>
+								<p>
+									Manage your hours, test an answer, and share a private link.
+								</p>
+							</div>
+							<span className="pilot-badge">
+								{online ? "API ready" : "API offline"}
+							</span>
+						</div>
+						<button
+							type="button"
+							className="pilot-secondary pilot-mobile-signout"
+							onClick={signOut}
+							disabled={busy}
+						>
+							Sign out
+						</button>
+						{!online && (
+							<button type="button" onClick={onRetry}>
+								Retry connection
+							</button>
+						)}
 						{owner.workspaces.length ? (
 							<AudioCheck
 								key={JSON.stringify(owner.workspaces)}
@@ -139,31 +178,57 @@ export default function OwnerPilot({
 						) : (
 							<p>No business workspace has been assigned to this account.</p>
 						)}
-					</>
-				) : (
-					<form onSubmit={signIn} className="audio-check">
-						<label htmlFor="owner-username">Username</label>
-						<input
-							id="owner-username"
-							name="username"
-							autoComplete="username"
-							required
-						/>
-						<label htmlFor="owner-password">Password</label>
-						<input
-							id="owner-password"
-							name="password"
-							type="password"
-							autoComplete="current-password"
-							required
-						/>
-						<button type="submit" disabled={busy || !online}>
-							Sign in
-						</button>
-					</form>
-				)}
-				<p role="status">{status}</p>
-			</section>
+						<p role="status">{status}</p>
+					</section>
+				</div>
+			) : (
+				<div className="pilot-entry-grid">
+					<section className="pilot-editorial" aria-label="About Voice Agent">
+						<p className="pilot-eyebrow">A BROWSER RECEPTIONIST</p>
+						<h2>Good calls start with the right answer.</h2>
+						<p>
+							Give callers clear answers about your opening hours, in Hindi or
+							Indian English.
+						</p>
+						<SignalCard />
+					</section>
+					<section className="pilot-panel pilot-login">
+						<p className="pilot-eyebrow">BUSINESS ACCESS</p>
+						<h1>Owner sign-in</h1>
+						<p>Sign in with the account your pilot administrator provided.</p>
+						{!online && (
+							<button type="button" onClick={onRetry}>
+								Retry connection
+							</button>
+						)}
+						{owner === undefined ? (
+							<p aria-live="polite">Checking your session.</p>
+						) : (
+							<form onSubmit={signIn} className="audio-check">
+								<label htmlFor="owner-username">Username</label>
+								<input
+									id="owner-username"
+									name="username"
+									autoComplete="username"
+									required
+								/>
+								<label htmlFor="owner-password">Password</label>
+								<input
+									id="owner-password"
+									name="password"
+									type="password"
+									autoComplete="current-password"
+									required
+								/>
+								<button type="submit" disabled={busy || !online}>
+									{busy ? "Signing in…" : "Sign in"}
+								</button>
+							</form>
+						)}
+						<p role="status">{status}</p>
+					</section>
+				</div>
+			)}
 		</main>
 	);
 }

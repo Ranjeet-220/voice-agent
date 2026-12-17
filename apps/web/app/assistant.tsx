@@ -147,7 +147,8 @@ export default function AssistantEditor({
 					</div>
 					<small>
 						Preview streams the saved greeting and a scripted answer about
-						Sunday hours. Instructions apply when a model is connected.
+						Sunday hours. The greeting is spoken in live speech mode. Advanced
+						instructions are only used for scripted preview.
 					</small>
 				</fieldset>
 			) : (

@@ -4,6 +4,60 @@ import type { components, paths } from "../../../packages/api-client/schema";
 
 const client = createClient<paths>();
 type SessionReview = components["schemas"]["SessionReview"];
+type SessionRecord = components["schemas"]["SessionRecord"];
+const outcomes = {
+	answered: "Answered",
+	no_speech: "No speech",
+	failed: "Failed",
+} as const;
+const reasons = {
+	hangup: "Call ended",
+	silence: "Idle timeout",
+	time_limit: "Time limit",
+	provider_failure: "Voice provider unavailable",
+	error: "Call error",
+} as const;
+
+function formatTime(seconds: number) {
+	const date = new Date(seconds * 1000);
+	return Number.isNaN(date.getTime()) ? "Unknown time" : date.toISOString();
+}
+
+function exportCsv(rows: SessionRecord[]) {
+	function cell(value: string | number) {
+		const text = String(value);
+		const protectedText = /^[=+@\-\t\r\n]/.test(text) ? `'${text}` : text;
+		return `"${protectedText.replaceAll('"', '""')}"`;
+	}
+	const headers = [
+		"ended_at_utc",
+		"duration_ms",
+		"reason",
+		"outcome",
+		"assistant_version",
+	];
+	const lines = rows.map((row) =>
+		[
+			formatTime(row.ended_at),
+			row.duration_ms,
+			row.reason,
+			row.outcome,
+			row.assistant_version,
+		]
+			.map(cell)
+			.join(","),
+	);
+	const url = URL.createObjectURL(
+		new Blob([[headers.join(","), ...lines].join("\r\n")], {
+			type: "text/csv;charset=utf-8",
+		}),
+	);
+	const anchor = document.createElement("a");
+	anchor.href = url;
+	anchor.download = "voice-agent-test-calls.csv";
+	anchor.click();
+	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function formatDuration(ms: number): string {
 	if (ms < 1000) return `${ms} ms`;
@@ -20,6 +74,15 @@ export default function SessionsReview({
 	const [review, setReview] = useState<SessionReview>();
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [filter, setFilter] = useState<"all" | SessionRecord["outcome"]>("all");
+	const [sort, setSort] = useState<"newest" | "longest">("newest");
+	const rows = (review?.test_sessions ?? [])
+		.filter((row) => filter === "all" || row.outcome === filter)
+		.sort(
+			(a, b) =>
+				(sort === "longest" ? b.duration_ms - a.duration_ms : 0) ||
+				b.ended_at - a.ended_at,
+		);
 	const current = useRef<AbortController | null>(null);
 	useEffect(() => () => current.current?.abort(), []);
 
@@ -81,17 +144,58 @@ export default function SessionsReview({
 					</section>
 					<section className="sessions-list" aria-label="Test sessions">
 						<strong>Test records ({review.test_sessions.length})</strong>
-						{review.test_sessions.length === 0 ? (
-							<p>No test conversations recorded for this workspace.</p>
+						<div className="pilot-record-controls">
+							<label>
+								Outcome
+								<select
+									value={filter}
+									onChange={(event) =>
+										setFilter(event.target.value as typeof filter)
+									}
+								>
+									<option value="all">All outcomes</option>
+									<option value="answered">Answered</option>
+									<option value="no_speech">No speech</option>
+									<option value="failed">Failed</option>
+								</select>
+							</label>
+							<label>
+								Sort calls
+								<select
+									value={sort}
+									onChange={(event) =>
+										setSort(event.target.value as typeof sort)
+									}
+								>
+									<option value="newest">Newest first</option>
+									<option value="longest">Longest first</option>
+								</select>
+							</label>
+						</div>
+						<button
+							type="button"
+							className="pilot-secondary"
+							disabled={!rows.length}
+							onClick={() => exportCsv(rows)}
+						>
+							Export CSV
+						</button>
+						{rows.length === 0 ? (
+							<p>
+								{review.test_sessions.length
+									? "No test calls match this filter."
+									: "No test conversations recorded for this workspace."}
+							</p>
 						) : (
-							review.test_sessions.map((item) => (
+							rows.map((item) => (
 								<div key={item.id} className="session-item">
 									<span>
-										{formatDuration(item.duration_ms)} · {item.reason} ·{" "}
-										{item.outcome}
+										{formatDuration(item.duration_ms)} · {reasons[item.reason]}{" "}
+										· {outcomes[item.outcome]}
 									</span>
 									<small>
-										v{item.assistant_version} · {item.mode}
+										{formatTime(item.ended_at)} · Assistant v
+										{item.assistant_version}
 									</small>
 								</div>
 							))

@@ -61,8 +61,8 @@ export default function CallerLink({ workspace }: { workspace: string }) {
 		<div className="transcript">
 			<strong>Caller access</strong>
 			<p>
-				Anyone with a valid link can call for one hour. They cannot open your
-				dashboard. Creating a new link revokes the old one.
+				Links expire after one hour. Anyone with the link can start a call, but
+				cannot open your dashboard. Creating a new link revokes the old one.
 			</p>
 			<button type="button" onClick={createLink} disabled={busy}>
 				Create new caller link

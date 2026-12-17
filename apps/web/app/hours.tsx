@@ -6,6 +6,7 @@ const client = createClient<paths>();
 type BusinessHours = components["schemas"]["BusinessHours"];
 type HoursUpdate = components["schemas"]["HoursUpdate"];
 type DayHours = components["schemas"]["DayHours"];
+type Preview = components["schemas"]["SavedHoursPreview"];
 
 const DAYS = [
 	["monday", "Monday"],
@@ -81,6 +82,8 @@ export default function HoursEditor({
 	const [draft, setDraft] = useState<DraftSchedule>(() => toDraft({}));
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [previewDay, setPreviewDay] = useState<DayKey>("sunday");
+	const [preview, setPreview] = useState<Preview>();
 	const current = useRef<AbortController | null>(null);
 	useEffect(() => () => current.current?.abort(), []);
 
@@ -102,7 +105,7 @@ export default function HoursEditor({
 		setMessage("");
 	}
 
-	async function run(action: "load" | "save") {
+	async function run(action: "load" | "save" | "preview") {
 		const access = code();
 		if (access === undefined) {
 			setMessage("Enter your local access code first.");
@@ -120,6 +123,19 @@ export default function HoursEditor({
 		setBusy(true);
 		setMessage("");
 		try {
+			if (action === "preview") {
+				const result = await client.POST(
+					"/workspaces/{workspace}/hours/preview",
+					{
+						...options,
+						body: { day: previewDay },
+					},
+				);
+				setPreview(result.data);
+				if (!result.data)
+					setMessage("Preview unavailable. Check your access and try again.");
+				return;
+			}
 			const result =
 				action === "load"
 					? await client.GET("/workspaces/{workspace}/hours", options)
@@ -140,6 +156,7 @@ export default function HoursEditor({
 				return;
 			}
 			setSaved(result.data);
+			if (action === "save") setPreview(undefined);
 			setDraft(toDraft(result.data.days));
 			setMessage(
 				action === "save" ? "Hours saved for new sessions." : "Hours loaded.",
@@ -155,6 +172,49 @@ export default function HoursEditor({
 	return (
 		<details className="assistant">
 			<summary>Business hours</summary>
+			<div className="pilot-preview">
+				<strong>Preview saved hours</strong>
+				<small>
+					No microphone needed. Unsaved edits do not affect this answer.
+				</small>
+				<label htmlFor="saved-preview-day">Preview day</label>
+				<select
+					id="saved-preview-day"
+					value={previewDay}
+					disabled={busy}
+					onChange={(event) => {
+						setPreviewDay(event.target.value as DayKey);
+						setPreview(undefined);
+					}}
+				>
+					{DAYS.map(([key, label]) => (
+						<option key={key} value={key}>
+							{label}
+						</option>
+					))}
+				</select>
+				<button
+					type="button"
+					className="pilot-secondary"
+					disabled={busy}
+					onClick={() => run("preview")}
+				>
+					Preview answer
+				</button>
+				{preview && (
+					<div className="transcript" role="status">
+						<strong>
+							{preview.status === "unconfirmed"
+								? "Not confirmed"
+								: preview.status === "closed"
+									? "Closed"
+									: "Open"}
+						</strong>
+						<p>{preview.answer}</p>
+						<small>Saved version {preview.version}</small>
+					</div>
+				)}
+			</div>
 			{saved ? (
 				<fieldset disabled={busy}>
 					<div className="hours-list">
@@ -220,6 +280,18 @@ export default function HoursEditor({
 						>
 							Save hours
 						</button>
+						{dirty && (
+							<button
+								type="button"
+								className="pilot-secondary"
+								onClick={() => {
+									setDraft(toDraft(saved.days));
+									setMessage("Unsaved edits discarded.");
+								}}
+							>
+								Discard edits
+							</button>
+						)}
 					</div>
 				</fieldset>
 			) : (

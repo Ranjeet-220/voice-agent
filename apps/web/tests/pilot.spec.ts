@@ -27,7 +27,7 @@ test("owner and caller have separate permissions through the running web app", a
 		"business-a",
 	]);
 	await expect(page.getByLabel("Local access code")).toHaveCount(0);
-	for (const width of [390, 1440]) {
+	for (const width of [320, 390, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
 		expect(
 			await page.evaluate(() => document.documentElement.scrollWidth),
@@ -50,6 +50,24 @@ test("owner and caller have separate permissions through the running web app", a
 		status: "open",
 		answer: "We are open on Sunday from 11 am to 4:30 pm.",
 	});
+	await page.getByRole("button", { name: "Try without a microphone" }).click();
+	await page.getByLabel("Preview day").selectOption("sunday");
+	await page.getByRole("button", { name: "Preview answer" }).click();
+	await expect(
+		page.getByText("We are open on Sunday from 11 am to 4:30 pm."),
+	).toBeVisible();
+	if (process.env.PILOT_TEST_SCREENSHOTS === "1") {
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await page.screenshot({
+			path: "test-results/release-owner-desktop.png",
+			fullPage: true,
+		});
+		await page.setViewportSize({ width: 390, height: 850 });
+		await page.screenshot({
+			path: "test-results/release-owner-mobile.png",
+			fullPage: true,
+		});
+	}
 	const cookies = await page.context().cookies();
 	expect(
 		cookies.some(
@@ -94,6 +112,11 @@ test("owner and caller have separate permissions through the running web app", a
 		).toBeVisible();
 		await expect(callPage.getByText("Assistant settings")).toHaveCount(0);
 		await expect(callPage.getByLabel("Workspace")).toHaveCount(0);
+		if (process.env.PILOT_TEST_SCREENSHOTS === "1")
+			await callPage.screenshot({
+				path: "test-results/release-caller-mobile.png",
+				fullPage: true,
+			});
 		expect(
 			await callPage.evaluate(() => document.documentElement.scrollWidth),
 		).toBeLessThanOrEqual(390);
