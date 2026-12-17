@@ -178,6 +178,11 @@ class ReplySnapshotSession:
         self.current_segment = 0
         self.last_completed_segment = 0
 
+    def reserve_intro_segment(self) -> None:
+        # The browser already shows the approved greeting from the grant.
+        # Reserve its segment even without publishing a duplicate text reply.
+        _, self.current_segment = self._snapshots.begin_turn()
+
     def invalidate_active(self) -> int:
         segment = self.current_segment
         self._snapshots.invalidate_active()

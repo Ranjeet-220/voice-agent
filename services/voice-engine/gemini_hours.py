@@ -44,18 +44,42 @@ def gemini_key() -> str:
     return key
 
 
-def business_clock() -> Callable[[], date] | None:
-    """The local demo can opt into one time zone shared by its workspaces."""
-    name = os.getenv("VOICE_BUSINESS_TIMEZONE", "").strip()
-    if not name:
-        return None
-    if name == "local":
-        return date.today
+def _workspace_timezones() -> dict[str, ZoneInfo]:
+    raw = os.getenv("VOICE_WORKSPACE_TIMEZONES", "")
+    if not raw:
+        return {}
     try:
-        zone = ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        raise ValueError("Unknown VOICE_BUSINESS_TIMEZONE") from None
-    return lambda: datetime.now(zone).date()
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise TypeError
+        zones = {}
+        for workspace, zone in data.items():
+            if (
+                not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", workspace)
+                or not isinstance(zone, str)
+                or not zone
+            ):
+                raise ValueError
+            zones[workspace] = ZoneInfo(zone)
+        return zones
+    except (ValueError, TypeError, ZoneInfoNotFoundError, RecursionError):
+        raise ValueError("Invalid VOICE_WORKSPACE_TIMEZONES") from None
+
+
+def business_clock(workspace: str | None = None) -> Callable[[], date] | None:
+    """Resolve a trusted workspace date; never guess a missing business timezone."""
+    zones = _workspace_timezones()
+    name = os.getenv("VOICE_BUSINESS_TIMEZONE", "").strip()
+    fallback = None
+    if name and name != "local":
+        try:
+            fallback = ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Unknown VOICE_BUSINESS_TIMEZONE") from None
+    zone = zones.get(workspace, fallback) if workspace is not None else fallback
+    if zone is not None:
+        return lambda: datetime.now(zone).date()
+    return date.today if name == "local" else None
 
 
 async def open_gemini(stack: AsyncExitStack) -> AsyncClient:

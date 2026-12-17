@@ -362,6 +362,8 @@ async def _run_voice_job(
                     ctx,
                     caller=caller,
                     instructions=assistant_snap.instructions,
+                    greeting=assistant_snap.greeting,
+                    workspace=resolved_workspace,
                     hours_session=hours_session,
                     silence_seconds=silence_seconds,
                     provider_factory=provider_factory or _default_providers,
@@ -379,6 +381,8 @@ async def _run_voice_room(
     *,
     caller: str,
     instructions: str,
+    greeting: str,
+    workspace: str,
     hours_session: HoursConversation | None,
     silence_seconds: float,
     provider_factory: ProviderFactory,
@@ -437,7 +441,7 @@ async def _run_voice_room(
                 inner_session = hours_session
                 if isinstance(suite, HoursAudio) and suite.gemini is not None:
                     inner_session = GeminiHours(
-                        suite.gemini, hours_session, business_clock()
+                        suite.gemini, hours_session, business_clock(workspace)
                     )
             elif isinstance(suite, MockVoiceSuite):
                 inner_session = suite.conversation
@@ -469,8 +473,12 @@ async def _run_voice_room(
                 track = await mic_task
                 if not isinstance(track, (rtc.RemoteAudioTrack, rtc.LocalAudioTrack)):
                     return "error"
+                intro = None
                 if isinstance(suite, HoursAudio) and suite.bilingual:
                     select_language(suite.stt, track.name)
+                    if greeting.strip():
+                        intro = greeting
+                        tracked_chat.reserve_intro_segment()
 
                 dialogue_outcomes: list[SessionEnd] = []
                 transcript_writer = asyncio.create_task(transcript_snapshots.run())
@@ -484,6 +492,7 @@ async def _run_voice_room(
                         transcript_sink.emit,
                         lambda _: None,
                         speaker=suite.speaker,
+                        intro=intro,
                         silence_seconds=silence_seconds,
                         on_interrupt=handle_interrupt,
                         on_turn_complete=handle_turn_complete,

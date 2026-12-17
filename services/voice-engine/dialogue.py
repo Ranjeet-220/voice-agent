@@ -1,13 +1,14 @@
 """Bridge one authorized microphone to its own reply session."""
 
 import asyncio
+import logging
 from collections.abc import Callable
 from typing import Protocol
 
 from livekit import rtc
 from livekit.plugins import deepgram
 from session_end import SessionEnd, session_end
-from synthesis import Speaker
+from synthesis import Speaker, SpeechError
 from transcription import Transcript, transcribe_microphone
 
 
@@ -50,6 +51,7 @@ async def run_dialogue(
     *,
     speaker: Speaker | None = None,
     silence_seconds: float = 30.0,
+    intro: str | None = None,
     on_interrupt: Callable[[], None] | None = None,
     on_turn_complete: Callable[[], None] | None = None,
     on_end: Callable[[SessionEnd], None] | None = None,
@@ -85,13 +87,14 @@ async def run_dialogue(
             interrupt_response()
         update_idle()
 
-    def finished(task: asyncio.Task[None]) -> None:
+    def finished(task: asyncio.Task[None], *, answered: bool = True) -> None:
         nonlocal response
         if response is task:
             response = None
             update_idle()
         if (
-            not task.cancelled()
+            answered
+            and not task.cancelled()
             and task.exception() is None
             and on_turn_complete is not None
         ):
@@ -120,6 +123,19 @@ async def run_dialogue(
             )
         )
         listener.add_done_callback(lambda _: ended.set())
+        if intro is not None and speaker is not None:
+
+            async def greet(text: str, voice: Speaker) -> None:
+                try:
+                    await voice.speak(text)
+                except SpeechError:
+                    # A missed greeting must not prevent the caller asking a question.
+                    logging.getLogger(__name__).warning(
+                        "Could not play assistant greeting"
+                    )
+
+            response = tasks.create_task(greet(intro, speaker))
+            response.add_done_callback(lambda task: finished(task, answered=False))
         update_idle()
         try:
             await ended.wait()

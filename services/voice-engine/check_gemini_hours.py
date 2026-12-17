@@ -4,10 +4,11 @@ import asyncio
 import json
 import os
 import unittest
+from collections.abc import Callable
 from contextlib import AsyncExitStack
-from datetime import date, time
+from datetime import UTC, date, datetime, time
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import bridge
 import httpx2
@@ -24,6 +25,7 @@ from dialogue import ReplySession
 from gemini_hours import MODEL, GeminiHours, business_clock, open_gemini
 from google import genai
 from livekit import rtc
+from synthesis import Speaker
 from worker import MIC
 
 
@@ -183,6 +185,34 @@ class GeminiHoursTests(unittest.IsolatedAsyncioTestCase):
             assert clock is not None
             self.assertEqual(clock(), date.today())
 
+    async def test_workspace_calendars_cross_midnight_independently(self) -> None:
+        now = datetime(2026, 12, 20, 1, tzinfo=UTC)
+        with (
+            patch.dict(
+                os.environ,
+                VOICE_BUSINESS_TIMEZONE="",
+                VOICE_WORKSPACE_TIMEZONES=(
+                    '{"private-a":"America/Los_Angeles","private-b":"Asia/Kolkata"}'
+                ),
+            ),
+            patch("gemini_hours.datetime") as worker_clock,
+        ):
+            worker_clock.now.side_effect = now.astimezone
+            a = GeminiHours(self.client, self.closed, business_clock("private-a"))
+            b = GeminiHours(self.client, self.open, business_clock("private-b"))
+            unknown = GeminiHours(self.client, self.closed, business_clock("unmapped"))
+            self.assertIn("Saturday", await self.ask(a, "Are you open today?"))
+            self.assertIn("Sunday", await self.ask(b, "Are you open today?"))
+            self.assertEqual(await self.ask(unknown, "Are you open today?"), ASK_DAY)
+        self.assertEqual(self.requests, [])
+        with (
+            patch.dict(
+                os.environ, VOICE_WORKSPACE_TIMEZONES='{"private-a":"not-a-zone"}'
+            ),
+            self.assertRaisesRegex(ValueError, "^Invalid VOICE_WORKSPACE_TIMEZONES$"),
+        ):
+            business_clock()
+
     async def test_untrusted_output_cannot_change_days_or_facts(self) -> None:
         for self.output in (
             '{"intent":"hours","day":"saturday"}',
@@ -261,6 +291,100 @@ class GeminiHoursTests(unittest.IsolatedAsyncioTestCase):
         )
         complete.assert_called_once()
         room.ctx.shutdown.assert_called_once()
+
+    async def test_pinned_spoken_greeting_is_interrupted_before_corrected_reply(
+        self,
+    ) -> None:
+        room = FakeRoomContext(caller="caller", room_name="room")
+        snapshot = Mock(workspace="private-a", version=2, days={"sunday": None})
+        greeting = "Welcome to the approved test business."
+        settings = Mock(
+            version=1, greeting=greeting, instructions="private-instructions"
+        )
+        intro_started, intro_cancelled, question_played = (
+            asyncio.Event(),
+            asyncio.Event(),
+            asyncio.Event(),
+        )
+        spoken: list[str] = []
+
+        async def voice(text: str) -> None:
+            spoken.append(text)
+            if text == greeting:
+                intro_started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    intro_cancelled.set()
+            else:
+                question_played.set()
+
+        async def microphone(
+            *_: object,
+            on_turn: Callable[[str], None],
+            on_speech: Callable[[bool], None],
+        ) -> None:
+            await intro_started.wait()
+            on_speech(True)
+            await intro_cancelled.wait()
+            on_turn("Are you open Sunday?")
+            on_speech(False)
+            await question_played.wait()
+            await asyncio.sleep(0)
+
+        speaker = Mock(spec=Speaker)
+        speaker.speak = AsyncMock(side_effect=voice)
+        stt = Mock()
+        with (
+            patch.dict(
+                os.environ, VOICE_BUSINESS_TIMEZONE="", VOICE_WORKSPACE_TIMEZONES=""
+            ),
+            patch("bridge.default_workspace_lookup", return_value="private-a"),
+            patch("bridge.default_session_claim", return_value="session"),
+            patch("bridge.default_session_complete") as complete,
+            patch("bridge.default_room_lookup", return_value=settings),
+            patch("bridge.default_hours_lookup", return_value=snapshot),
+            patch(
+                "bridge._india_audio",
+                return_value=bridge.HoursAudio(
+                    stt, speaker, self.client, bilingual=True
+                ),
+            ),
+            patch("dialogue.transcribe_microphone", microphone),
+        ):
+            async with asyncio.timeout(8), asyncio.TaskGroup() as tasks:
+                tasks.create_task(bridge.india_job(room.ctx))
+                await room.track_published.wait()
+                track = Mock(spec=rtc.RemoteAudioTrack)
+                track.kind = rtc.TrackKind.KIND_AUDIO
+                track.name = "voice-en-IN"
+                for cb in room.listeners["track_subscribed"]:
+                    cb(track, Mock(source=MIC), Mock(identity="caller"))
+
+        stt.update_options.assert_called_once_with(language="en-IN", language_hint=[])
+        self.assertEqual(spoken, [greeting, "We're closed on Sunday."])
+        self.assertTrue(intro_cancelled.is_set())
+        self.assertEqual(self.requests, [])
+        controls = [
+            event for topic, event in room.published if topic == "demo.control.v1"
+        ]
+        self.assertEqual(
+            controls,
+            [
+                {"type": "interrupt", "segment": 1},
+                {"type": "answered", "segment": 2},
+            ],
+        )
+        self.assertEqual(
+            [
+                (d["segment"], d["text"])
+                for topic, d in room.published
+                if topic == "demo.reply.v1" and d["final"]
+            ],
+            [(2, "We're closed on Sunday.")],
+        )
+        complete.assert_called_once()
+        self.assertEqual(complete.call_args.args[4], "answered")
 
     async def test_acknowledgements_and_hindi_corrections(self) -> None:
         await self.ask(self.b, "रविवार")
