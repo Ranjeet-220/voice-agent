@@ -60,6 +60,9 @@ class PostgresPilot(unittest.TestCase):
             "VOICE_ACCESS_MODE": "pilot",
             "VOICE_PILOT_ORIGIN": ORIGIN,
             "VOICE_PILOT_COOKIE_SECURE": "0",
+            "VOICE_PILOT_MAX_ACTIVE_CALLS": "1",
+            "VOICE_PILOT_MAX_GRANTS_PER_MINUTE": "6",
+            "VOICE_PILOT_MAX_GRANTS_PER_DAY": "30",
             "LIVEKIT_API_KEY": "integrationfixture",
             "LIVEKIT_API_SECRET": secrets.token_hex(32),
             "LIVEKIT_PUBLIC_URL": "ws://127.0.0.1:7880",
@@ -185,6 +188,10 @@ class PostgresPilot(unittest.TestCase):
                     headers=self.origin,
                 )
                 self.assertEqual(grant.status_code, 200)
+                blocked_owner = owner.post(
+                    "/workspaces/business-a/room-grants", headers=self.origin
+                )
+                self.assertEqual(blocked_owner.status_code, 429)
                 data = grant.json()
                 self.assertEqual(data["greeting"], "Imported A")
                 claims = jwt.decode(
@@ -207,6 +214,12 @@ class PostgresPilot(unittest.TestCase):
                     duration_ms=3000,
                 )
                 self.assertEqual(record.duration_ms, 3000)
+                self.assertEqual(
+                    owner.post(
+                        "/workspaces/business-a/room-grants", headers=self.origin
+                    ).status_code,
+                    200,
+                )
                 self.assertEqual(
                     caller.get("/workspaces/business-a/sessions").status_code, 401
                 )

@@ -30,12 +30,13 @@ from pilot_auth import (
     CallerToken,
     access_mode,
     caller_workspace,
+    require_owner_workspace,
     require_pilot,
     require_pilot_origin,
     rotate_caller_link,
 )
 from pilot_auth import router as pilot_auth_router
-from sessions import register_session
+from sessions import PilotLimits, register_session
 from sessions import router as sessions_router
 
 app = FastAPI(title="Voice Agent")
@@ -104,38 +105,39 @@ def _public_audio_url() -> str:
     return value
 
 
-def _issue_room_grant(response: Response, workspace: str) -> RoomGrant:
-    key = os.getenv("LIVEKIT_API_KEY")
-    secret = os.getenv("LIVEKIT_API_SECRET", "")
-    if not key or len(secret) < 32:
-        raise HTTPException(503, "Local audio is not configured")
-    server_url = _public_audio_url()
-
-    # This credential authorizes only the matched local workspace.
-    caller = f"browser-{uuid4().hex}"
-    room = f"demo-{uuid4().hex}"
-    grants = api.VideoGrants(
-        room_join=True,
-        room=room,
-        can_publish_data=False,
-        can_publish_sources=["microphone"],
-        can_subscribe=True,
-    )
-    dispatch = RoomAgentDispatch(agent_name="local-tone", metadata=caller)
-    token = (
-        api.AccessToken(key, secret)
-        .with_identity(caller)
-        .with_ttl(timedelta(seconds=60))
-        .with_grants(grants)
-        .with_room_config(RoomConfiguration(agents=[dispatch]))
-        .to_jwt()
-    )
+def _issue_room_grant(
+    response: Response,
+    workspace: str | None = None,
+    *,
+    owner_request: Request | None = None,
+    caller_token: str | None = None,
+) -> RoomGrant:
+    pilot = access_mode() == "pilot"
     with closing(connect()) as db, db:
+        if caller_token is not None:
+            require_pilot()
+            # Reject invalid links without holding the global pilot write lock.
+            caller_workspace(caller_token, db=db)
         db.begin(write=True)
+        if caller_token is not None:
+            workspace = caller_workspace(caller_token, db=db)
+        elif pilot:
+            if owner_request is None or workspace is None:
+                raise HTTPException(401, "Sign in required")
+            require_owner_workspace(db, owner_request, workspace)
+        if workspace is None:
+            raise HTTPException(403, "Access denied for this workspace")
+
+        key = os.getenv("LIVEKIT_API_KEY")
+        secret = os.getenv("LIVEKIT_API_SECRET", "")
+        if not key or len(secret) < 32:
+            raise HTTPException(503, "Local audio is not configured")
+        server_url = _public_audio_url()
+        limits = PilotLimits.configured() if pilot else None
+        caller = f"browser-{uuid4().hex}"
+        room = f"demo-{uuid4().hex}"
         snapshot = settings(workspace, db=db)
         schedule = hours(workspace, db=db)
-        pin_assistant(workspace, room, caller, snapshot, db=db)
-        pin_hours(workspace, room, caller, schedule, db=db)
         session_id = register_session(
             workspace,
             room,
@@ -143,6 +145,25 @@ def _issue_room_grant(response: Response, workspace: str) -> RoomGrant:
             mode="test",
             assistant_version=snapshot.version,
             db=db,
+            pilot_limits=limits,
+        )
+        pin_assistant(workspace, room, caller, snapshot, db=db)
+        pin_hours(workspace, room, caller, schedule, db=db)
+        grants = api.VideoGrants(
+            room_join=True,
+            room=room,
+            can_publish_data=False,
+            can_publish_sources=["microphone"],
+            can_subscribe=True,
+        )
+        dispatch = RoomAgentDispatch(agent_name="local-tone", metadata=caller)
+        token = (
+            api.AccessToken(key, secret)
+            .with_identity(caller)
+            .with_ttl(timedelta(seconds=60))
+            .with_grants(grants)
+            .with_room_config(RoomConfiguration(agents=[dispatch]))
+            .to_jwt()
         )
     response.headers["Cache-Control"] = "no-store"
     return RoomGrant(
@@ -154,21 +175,28 @@ def _issue_room_grant(response: Response, workspace: str) -> RoomGrant:
     )
 
 
-@app.post("/room-grants", responses={401: {}, 403: {}, 503: {}})
+@app.post("/room-grants", responses={401: {}, 403: {}, 429: {}, 503: {}})
 def room_grant(
+    request: Request,
     response: Response,
     workspace: Workspace,
 ) -> RoomGrant:
-    return _issue_room_grant(response, workspace)
+    return _issue_room_grant(response, workspace, owner_request=request)
 
 
-@app.post("/workspaces/{workspace}/room-grants", responses={401: {}, 403: {}, 503: {}})
+@app.post(
+    "/workspaces/{workspace}/room-grants",
+    responses={401: {}, 403: {}, 429: {}, 503: {}},
+)
 def workspace_room_grant(
     workspace: str,
+    request: Request,
     response: Response,
     authorized: Workspace,
 ) -> RoomGrant:
-    return _issue_room_grant(response, scoped_workspace(authorized, workspace))
+    return _issue_room_grant(
+        response, scoped_workspace(authorized, workspace), owner_request=request
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -194,9 +222,9 @@ def workspace_caller_link(
     return rotate_caller_link(scoped_workspace(authorized, workspace), request)
 
 
-@app.post("/caller/room-grants")
+@app.post("/caller/room-grants", responses={401: {}, 403: {}, 429: {}, 503: {}})
 def caller_room_grant(
     body: CallerToken, request: Request, response: Response
 ) -> RoomGrant:
     require_pilot_origin(request)
-    return _issue_room_grant(response, caller_workspace(body.token))
+    return _issue_room_grant(response, caller_token=body.token)

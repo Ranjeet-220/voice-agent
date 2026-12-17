@@ -1,8 +1,10 @@
 """Private per-workspace test conversation records and live session totals."""
 
+import os
 import time
 from contextlib import closing
-from typing import Literal
+from dataclasses import dataclass
+from typing import Literal, Self
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Response
@@ -14,9 +16,35 @@ from database import Connection, connect, connection_scope
 router = APIRouter()
 
 ABANDONED_SESSION_TTL = 180
+PILOT_START_LEASE_SECONDS = 120
 SessionMode = Literal["test", "live"]
 SessionReason = Literal["hangup", "silence", "time_limit", "provider_failure", "error"]
 SessionOutcome = Literal["answered", "no_speech", "failed"]
+
+
+@dataclass(frozen=True, slots=True)
+class PilotLimits:
+    active_calls: int
+    grants_per_minute: int
+    grants_per_day: int
+
+    @classmethod
+    def configured(cls) -> Self:
+        return cls(
+            active_calls=_limit("VOICE_PILOT_MAX_ACTIVE_CALLS", 2, 10),
+            grants_per_minute=_limit("VOICE_PILOT_MAX_GRANTS_PER_MINUTE", 6, 30),
+            grants_per_day=_limit("VOICE_PILOT_MAX_GRANTS_PER_DAY", 30, 500),
+        )
+
+
+def _limit(name: str, default: int, maximum: int) -> int:
+    value = os.getenv(name, str(default))
+    if not value.isascii() or not value.isdecimal() or len(value) > 3:
+        raise HTTPException(503, "Call limits are not configured")
+    parsed = int(value)
+    if not 1 <= parsed <= maximum:
+        raise HTTPException(503, "Call limits are not configured")
+    return parsed
 
 
 class SessionOwnedError(Exception):
@@ -73,7 +101,8 @@ def _prepare_sessions(db: Connection) -> None:
             outcome TEXT,
             duration_ms INTEGER,
             created_at INTEGER NOT NULL,
-            ended_at INTEGER
+            ended_at INTEGER,
+            pilot_admitted INTEGER NOT NULL DEFAULT 0 CHECK(pilot_admitted IN (0,1))
         )"""
     )
     columns = {
@@ -87,6 +116,19 @@ def _prepare_sessions(db: Connection) -> None:
         db.execute("ALTER TABLE sessions ADD COLUMN claimed_at INTEGER")
     if "completed_by" not in columns:
         db.execute("ALTER TABLE sessions ADD COLUMN completed_by TEXT")
+    if "pilot_admitted" not in columns:
+        db.execute(
+            """ALTER TABLE sessions ADD COLUMN pilot_admitted INTEGER
+               NOT NULL DEFAULT 0 CHECK(pilot_admitted IN (0,1))"""
+        )
+    db.execute(
+        """CREATE INDEX IF NOT EXISTS sessions_pilot_grants
+           ON sessions (workspace, created_at DESC) WHERE pilot_admitted=1"""
+    )
+    db.execute(
+        """CREATE INDEX IF NOT EXISTS sessions_pilot_pending
+           ON sessions (workspace) WHERE pilot_admitted=1 AND status='pending'"""
+    )
 
 
 def _expire_abandoned_sessions(
@@ -101,10 +143,46 @@ def _expire_abandoned_sessions(
                duration_ms=COALESCE(duration_ms, 0),
                ended_at=?
            WHERE workspace=? AND status='pending'
-             AND COALESCE(claimed_at, created_at)<=?
+             AND (COALESCE(claimed_at, created_at)<=?
+                  OR (pilot_admitted=1 AND worker_claimed=0 AND created_at<=?))
              AND (CAST(? AS TEXT) IS NULL OR (id=? AND mode='test'))""",
-        (now, workspace, now - ABANDONED_SESSION_TTL, session_id, session_id),
+        (
+            now,
+            workspace,
+            now - ABANDONED_SESSION_TTL,
+            now - PILOT_START_LEASE_SECONDS,
+            session_id,
+            session_id,
+        ),
     )
+
+
+def _enforce_pilot_limits(
+    db: Connection, workspace: str, now: int, limits: PilotLimits
+) -> None:
+    """Count actual admissions across both routes under the grant transaction lock."""
+    active = db.execute(
+        """SELECT COUNT(*) FROM sessions
+           WHERE workspace=? AND pilot_admitted=1 AND status='pending'""",
+        (workspace,),
+    ).fetchone()
+    usage = db.execute(
+        """SELECT COUNT(*), COALESCE(SUM(CASE WHEN created_at>? THEN 1 ELSE 0 END), 0)
+           FROM sessions WHERE workspace=? AND pilot_admitted=1 AND created_at>?""",
+        (now - 60, workspace, now - 24 * 3600),
+    ).fetchone()
+    if active is None or usage is None:
+        raise RuntimeError("Call reservation counts could not be read")
+    if (
+        int(active[0]) >= limits.active_calls
+        or int(usage[0]) >= limits.grants_per_day
+        or int(usage[1]) >= limits.grants_per_minute
+    ):
+        raise HTTPException(
+            429,
+            "Call capacity reached. Try again later.",
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 def register_session(
@@ -115,33 +193,46 @@ def register_session(
     mode: SessionMode = "test",
     assistant_version: int = 0,
     db: Connection | None = None,
+    pilot_limits: PilotLimits | None = None,
 ) -> str:
     """Register one pending session scoped strictly to its authorized workspace."""
     session_id = f"sess-{uuid4().hex}"
-    now = int(time.time())
     with connection_scope(db) as conn:
         conn.lock_writes()
         _prepare_sessions(conn)
+        now = int(time.time())
         _expire_abandoned_sessions(conn, workspace, now)
+        if pilot_limits is not None:
+            _enforce_pilot_limits(conn, workspace, now, pilot_limits)
         conn.execute(
             """INSERT INTO sessions (
                 id, workspace, room, caller, mode, status,
-                assistant_version, worker_claimed, created_at
-            ) VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?)""",
-            (session_id, workspace, room, caller, mode, assistant_version, now),
+                assistant_version, worker_claimed, created_at, pilot_admitted
+            ) VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?)""",
+            (
+                session_id,
+                workspace,
+                room,
+                caller,
+                mode,
+                assistant_version,
+                now,
+                int(pilot_limits is not None),
+            ),
         )
     return session_id
 
 
 def claim_session(workspace: str, room: str, caller: str) -> str:
-    """Atomically and idempotently claim worker ownership for one session."""
-    now = int(time.time())
+    """Claim a worker lease; a pilot room can start at most one worker session."""
     with closing(connect()) as db:
         db.begin(write=True)
         try:
             _prepare_sessions(db)
+            now = int(time.time())
             row = db.execute(
-                """SELECT id, status, completed_by FROM sessions
+                """SELECT id, status, completed_by, pilot_admitted, worker_claimed, created_at
+                   FROM sessions
                    WHERE workspace=? AND room=? AND caller=?""",
                 (workspace, room, caller),
             ).fetchone()
@@ -150,6 +241,12 @@ def claim_session(workspace: str, room: str, caller: str) -> str:
             session_id = str(row[0])
             status = str(row[1])
             completed_by = row[2]
+            if int(row[3]) and (
+                status != "pending"
+                or int(row[4])
+                or int(row[5]) <= now - PILOT_START_LEASE_SECONDS
+            ):
+                raise PermissionError("No active session for this identity")
             if status == "completed" and completed_by == "worker":
                 db.commit()
                 return session_id

@@ -298,21 +298,29 @@ def rotate_caller_link(workspace: str, request: Request) -> CallerToken:
     return CallerToken(token=token)
 
 
-def caller_workspace(token: str) -> str:
+def require_owner_workspace(db: Connection, request: Request, workspace: str) -> None:
+    if workspace not in _owner_workspaces(db, request, int(time.time())):
+        raise HTTPException(403, "Access denied for this workspace")
+
+
+def caller_workspace(token: str, *, db: Connection) -> str:
     digest = _token_digest(token)
-    now = int(time.time())
-    with closing(_open()) as db, db:
-        db.begin(write=True)
-        row = db.execute(
-            """SELECT workspace FROM pilot_caller_links
-               WHERE digest=? AND expires_at>?""",
-            (digest, now),
+    if (
+        db.dialect == "sqlite"
+        and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pilot_caller_links'"
         ).fetchone()
-        if row is None:
-            raise HTTPException(401, "Caller link is invalid or expired")
-        workspace = str(row[0])
-        _take_budget(db, "caller:" + workspace, now, 6)
-        return workspace
+        is None
+    ):
+        raise HTTPException(401, "Caller link is invalid or expired")
+    row = db.execute(
+        """SELECT workspace FROM pilot_caller_links
+           WHERE digest=? AND expires_at>?""",
+        (digest, int(time.time())),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(401, "Caller link is invalid or expired")
+    return str(row[0])
 
 
 def provision_owner(username: str, password: str, workspaces: list[str]) -> None:
