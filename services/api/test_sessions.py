@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -14,8 +15,10 @@ from sessions import (
     ABANDONED_SESSION_TTL,
     claim_session,
     complete_session,
+    finish_session_by_id,
     record_live_session,
     register_session,
+    review_sessions,
 )
 
 
@@ -41,6 +44,70 @@ class SessionTests(TestCase):
         self.client = self.enterContext(TestClient(app))
         self.headers_a = {"Authorization": f"Bearer {self.code_a}"}
         self.headers_b = {"Authorization": f"Bearer {self.code_b}"}
+
+    def test_history_cleanup_never_finalizes_a_pending_live_call(self) -> None:
+        with patch("sessions.time.time", return_value=1000):
+            register_session("business-a", "live-room", "live-caller", mode="live")
+            stale = register_session("business-a", "old-test", "caller")
+        with patch("sessions.time.time", return_value=1000 + ABANDONED_SESSION_TTL):
+            review = review_sessions("business-a")
+            self.assertEqual([r.id for r in review.test_sessions], [stale])
+            self.assertEqual(review.live_totals.total_sessions, 0)
+            register_session("business-a", "new-test", "caller")
+            self.assertEqual(
+                review_sessions("business-a").live_totals.total_sessions, 0
+            )
+            complete_session(
+                "business-a",
+                "live-room",
+                "live-caller",
+                reason="hangup",
+                outcome="answered",
+                duration_ms=185000,
+            )
+            totals = review_sessions("business-a").live_totals
+            self.assertEqual(totals.total_sessions, 1)
+            self.assertEqual(totals.total_duration_ms, 185000)
+            self.assertEqual(totals.failed_sessions, 0)
+
+    def test_invalid_worker_result_does_not_corrupt_history(self) -> None:
+        scope = ("business-a", "worker-room", "caller")
+        register_session(*scope)
+        for duration in (-1, 86_400_001):
+            with self.assertRaises(ValueError):
+                complete_session(
+                    *scope, reason="hangup", outcome="answered", duration_ms=duration
+                )
+        self.assertEqual(review_sessions("business-a").test_sessions, [])
+        final = complete_session(
+            *scope, reason="hangup", outcome="answered", duration_ms=1500
+        )
+        self.assertEqual(review_sessions("business-a").test_sessions, [final])
+
+    def test_concurrent_browser_and_worker_end_keep_one_worker_record(self) -> None:
+        scope = ("business-a", "race-room", "caller")
+        session_id = register_session(*scope)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            browser = pool.submit(
+                finish_session_by_id,
+                "business-a",
+                session_id,
+                reason="error",
+                outcome="failed",
+                duration_ms=10,
+            )
+            worker = pool.submit(
+                complete_session,
+                *scope,
+                reason="hangup",
+                outcome="answered",
+                duration_ms=2300,
+            )
+            self.assertIsNotNone(browser.result())
+            final = worker.result()
+        self.assertEqual(final.duration_ms, 2300)
+        self.assertEqual(final.outcome, "answered")
+        self.assertEqual(review_sessions("business-a").test_sessions, [final])
 
     def test_end_reconciles_expired_worker_claim_without_history_read(self) -> None:
         with patch("sessions.time.time", return_value=1000):

@@ -95,6 +95,8 @@ export default function SessionsReview({
 		if (current.current) return;
 		const controller = new AbortController();
 		current.current = controller;
+		// Hide previously loaded records until access is confirmed again.
+		setReview(undefined);
 		setBusy(true);
 		setMessage("");
 		try {
@@ -115,6 +117,15 @@ export default function SessionsReview({
 							? "Access denied for this workspace."
 							: "Session records unavailable. Check the local API configuration.",
 				);
+				return;
+			}
+			if (
+				result.data.workspace !== workspace ||
+				result.data.test_sessions.some(
+					(row) => row.workspace !== workspace || row.mode !== "test",
+				)
+			) {
+				setMessage("Session records unavailable for this workspace.");
 				return;
 			}
 			setReview(result.data);

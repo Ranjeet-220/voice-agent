@@ -65,6 +65,7 @@ test("test conversations display privately per workspace and exclude live totals
 	await page.route("**/api/health", (route) =>
 		route.fulfill({ status: 204, headers: { "X-Voice-Access-Mode": "demo" } }),
 	);
+	let revoked = false;
 	await page.route("**/workspaces/*/sessions", async (route) => {
 		const url = new URL(route.request().url());
 		const workspace = url.pathname.split("/")[2] ?? "";
@@ -75,7 +76,7 @@ test("test conversations display privately per workspace and exclude live totals
 			await route.fulfill({ status: 401 });
 			return;
 		}
-		if (authorized !== workspace) {
+		if (revoked || authorized !== workspace) {
 			await route.fulfill({ status: 403 });
 			return;
 		}
@@ -115,6 +116,18 @@ test("test conversations display privately per workspace and exclude live totals
 	expect(csv).toContain('"5100","provider_failure","failed"');
 	expect(csv).not.toContain("2400");
 	expect(csv).not.toContain("code-a-for-business-a");
+
+	revoked = true;
+	await page.getByRole("button", { name: "Refresh records" }).click();
+	await expect(
+		page.getByText("Access denied for this workspace."),
+	).toBeVisible();
+	await expect(listA).toHaveCount(0);
+	await expect(page.getByRole("region", { name: "Live totals" })).toHaveCount(
+		0,
+	);
+	await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
+	revoked = false;
 
 	await workspace.selectOption("business-b");
 	await page.getByText("Test conversations").click();
@@ -168,4 +181,95 @@ test("test conversations reject wrong workspace on local API", async ({
 	await expect(page.getByRole("region", { name: "Live totals" })).toContainText(
 		"0 live sessions",
 	);
+});
+
+test("each test call has one private final record and leaves live totals unchanged", async ({
+	page,
+}) => {
+	const a = process.env.R7_TEST_CODE_A;
+	const b = process.env.R7_TEST_CODE_B;
+	test.skip(
+		!a || !b || process.env.R7_DISPOSABLE_DB !== "1",
+		"Requires a fresh disposable API database and local signing keys",
+	);
+	await page.goto("/");
+	for (const [workspace, code, duration, label] of [
+		["business-a", a, 2400, "2.4 s · Call ended · Answered"],
+		["business-b", b, 1100, "1.1 s · Idle timeout · No speech"],
+	] as const) {
+		const headers = { Authorization: `Bearer ${code}` };
+		const path = `/workspaces/${workspace}`;
+		const grant = await page.request.post(`${path}/room-grants`, { headers });
+		expect(grant.status()).toBe(200);
+		const { session_id } = await grant.json();
+		const end = `${path}/sessions/${session_id}/end`;
+		const first = await page.request.post(end, {
+			headers,
+			data: {
+				reason: workspace === "business-a" ? "hangup" : "silence",
+				outcome: workspace === "business-a" ? "answered" : "no_speech",
+				duration_ms: duration,
+			},
+		});
+		expect(first.status()).toBe(200);
+		const retry = await page.request.post(end, {
+			headers,
+			data: { reason: "error", outcome: "failed", duration_ms: 9999 },
+		});
+		expect(retry.status()).toBe(200);
+		expect(await retry.json()).toEqual(await first.json());
+		await page.getByLabel("Workspace").selectOption(workspace);
+		await page.getByLabel("Local access code").fill(code ?? "");
+		await page.getByText("Test conversations").click();
+		await page.getByRole("button", { name: "Load records" }).click();
+		const rows = page.locator(".session-item");
+		await expect(rows).toHaveCount(1);
+		await expect(rows).toContainText(label);
+		await expect(
+			page.getByRole("region", { name: "Live totals" }),
+		).toContainText("0 live sessions · 0 ms · 0 answered · 0 failed");
+	}
+});
+
+test("a mixed workspace response cannot be viewed or exported", async ({
+	page,
+}) => {
+	await page.route("**/api/health", (route) =>
+		route.fulfill({ status: 204, headers: { "X-Voice-Access-Mode": "demo" } }),
+	);
+	await page.route("**/workspaces/business-a/sessions", (route) =>
+		route.fulfill({
+			json: {
+				workspace: "business-a",
+				live_totals: {
+					total_sessions: 0,
+					total_duration_ms: 0,
+					answered_sessions: 0,
+					failed_sessions: 0,
+				},
+				test_sessions: [
+					{
+						id: "other",
+						workspace: "business-b",
+						mode: "test",
+						reason: "hangup",
+						outcome: "answered",
+						duration_ms: 1200,
+						assistant_version: 1,
+						ended_at: 1765800100,
+					},
+				],
+			},
+		}),
+	);
+	await page.goto("/");
+	await page.getByLabel("Workspace").selectOption("business-a");
+	await page.getByLabel("Local access code").fill("mock-owner");
+	await page.getByText("Test conversations").click();
+	await page.getByRole("button", { name: "Load records" }).click();
+	await expect(
+		page.getByText("Session records unavailable for this workspace."),
+	).toBeVisible();
+	await expect(page.locator(".session-item")).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
 });

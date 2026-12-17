@@ -131,7 +131,7 @@ def _prepare_sessions(db: Connection) -> None:
     )
 
 
-def _expire_abandoned_sessions(
+def _expire_abandoned_test_sessions(
     db: Connection, workspace: str, now: int, *, session_id: str | None = None
 ) -> None:
     db.execute(
@@ -142,10 +142,10 @@ def _expire_abandoned_sessions(
                outcome='failed',
                duration_ms=COALESCE(duration_ms, 0),
                ended_at=?
-           WHERE workspace=? AND status='pending'
+           WHERE workspace=? AND mode='test' AND status='pending'
              AND (COALESCE(claimed_at, created_at)<=?
                   OR (pilot_admitted=1 AND worker_claimed=0 AND created_at<=?))
-             AND (CAST(? AS TEXT) IS NULL OR (id=? AND mode='test'))""",
+             AND (CAST(? AS TEXT) IS NULL OR id=?)""",
         (
             now,
             workspace,
@@ -201,7 +201,7 @@ def register_session(
         conn.lock_writes()
         _prepare_sessions(conn)
         now = int(time.time())
-        _expire_abandoned_sessions(conn, workspace, now)
+        _expire_abandoned_test_sessions(conn, workspace, now)
         if pilot_limits is not None:
             _enforce_pilot_limits(conn, workspace, now, pilot_limits)
         conn.execute(
@@ -304,13 +304,24 @@ def complete_session(
             status = str(row[1])
             completed_by = row[2]
             if status == "pending" or completed_by != "worker":
+                # Validate worker reports before writing, just like browser reports.
+                report = SessionEndRequest(
+                    reason=reason, outcome=outcome, duration_ms=duration_ms
+                )
                 db.execute(
                     """UPDATE sessions
                        SET status='completed', worker_claimed=1,
                            completed_by='worker', reason=?, outcome=?,
                            duration_ms=?, ended_at=?
                        WHERE id=? AND workspace=?""",
-                    (reason, outcome, duration_ms, now, session_id, workspace),
+                    (
+                        report.reason,
+                        report.outcome,
+                        report.duration_ms,
+                        now,
+                        session_id,
+                        workspace,
+                    ),
                 )
             completed = db.execute(
                 """SELECT id, workspace, mode, reason, outcome, duration_ms,
@@ -341,7 +352,7 @@ def finish_session_by_id(
         db.begin(write=True)
         try:
             _prepare_sessions(db)
-            _expire_abandoned_sessions(db, workspace, now, session_id=session_id)
+            _expire_abandoned_test_sessions(db, workspace, now, session_id=session_id)
             row = db.execute(
                 """SELECT mode, status, worker_claimed FROM sessions
                    WHERE id=? AND workspace=?""",
@@ -411,7 +422,7 @@ def review_sessions(workspace: str) -> SessionReview:
     with connection_scope() as db:
         db.lock_writes()
         _prepare_sessions(db)
-        _expire_abandoned_sessions(db, workspace, now)
+        _expire_abandoned_test_sessions(db, workspace, now)
         totals_row = db.execute(
             """SELECT COUNT(*),
                       COALESCE(SUM(duration_ms), 0),
