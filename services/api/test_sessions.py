@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from main import app
 from sessions import (
+    ABANDONED_SESSION_TTL,
     claim_session,
     complete_session,
     record_live_session,
@@ -30,14 +31,42 @@ class SessionTests(TestCase):
                 WORKSPACE_ACCESS_CODES=json.dumps(
                     {"business-a": self.code_a, "business-b": self.code_b}
                 ),
+                VOICE_ACCESS_MODE="demo",
                 ASSISTANT_DB=str(Path(directory) / "sessions.db"),
                 LIVEKIT_API_KEY="local",
                 LIVEKIT_API_SECRET=self.secret,
             )
         )
+        os.environ.pop("DATABASE_URL", None)
         self.client = self.enterContext(TestClient(app))
         self.headers_a = {"Authorization": f"Bearer {self.code_a}"}
         self.headers_b = {"Authorization": f"Bearer {self.code_b}"}
+
+    def test_end_reconciles_expired_worker_claim_without_history_read(self) -> None:
+        with patch("sessions.time.time", return_value=1000):
+            grant = self.client.post(
+                "/workspaces/business-a/room-grants", headers=self.headers_a
+            )
+            self.assertEqual(grant.status_code, 200)
+            data = grant.json()
+            claims = jwt.decode(data["token"], self.secret, algorithms=["HS256"])
+            self.assertEqual(
+                claim_session("business-a", claims["video"]["room"], claims["sub"]),
+                data["session_id"],
+            )
+        end = f"/workspaces/business-a/sessions/{data['session_id']}/end"
+        body = {"reason": "hangup", "outcome": "answered", "duration_ms": 800}
+        with patch("sessions.time.time", return_value=999 + ABANDONED_SESSION_TTL):
+            active = self.client.post(end, headers=self.headers_a, json=body)
+        self.assertEqual(active.status_code, 409)
+        with patch("sessions.time.time", return_value=1000 + ABANDONED_SESSION_TTL):
+            stale = self.client.post(end, headers=self.headers_a, json=body)
+            repeat = self.client.post(end, headers=self.headers_a, json=body)
+        self.assertEqual(stale.status_code, 200)
+        self.assertEqual(stale.json()["reason"], "error")
+        self.assertEqual(stale.json()["outcome"], "failed")
+        self.assertEqual(stale.json()["duration_ms"], 0)
+        self.assertEqual(repeat.json(), stale.json())
 
     def test_private_test_records_exclude_live_totals_and_block_cross_workspace(
         self,

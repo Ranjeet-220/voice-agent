@@ -18,7 +18,9 @@ test("two workspaces save separate hours and reject cross-workspace access (mock
 		"business-a": { workspace: "business-a", version: 0, days: {} },
 		"business-b": { workspace: "business-b", version: 0, days: {} },
 	};
-	await page.route("**/api/health", (route) => route.fulfill({ status: 204 }));
+	await page.route("**/api/health", (route) =>
+		route.fulfill({ status: 204, headers: { "X-Voice-Access-Mode": "demo" } }),
+	);
 	await page.route("**/workspaces/*/hours", async (route) => {
 		const url = new URL(route.request().url());
 		const workspace = url.pathname.split("/")[2] ?? "";

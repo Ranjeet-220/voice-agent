@@ -51,7 +51,9 @@ test("test conversations display privately per workspace and exclude live totals
 			],
 		},
 	};
-	await page.route("**/api/health", (route) => route.fulfill({ status: 204 }));
+	await page.route("**/api/health", (route) =>
+		route.fulfill({ status: 204, headers: { "X-Voice-Access-Mode": "demo" } }),
+	);
 	await page.route("**/workspaces/*/sessions", async (route) => {
 		const url = new URL(route.request().url());
 		const workspace = url.pathname.split("/")[2] ?? "";

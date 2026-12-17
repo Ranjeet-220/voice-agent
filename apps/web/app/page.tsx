@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AudioCheck from "./audio-check";
+import OwnerPilot from "./owner-pilot";
 
 type Status = "checking" | "online" | "offline";
 const copy = {
@@ -40,12 +41,21 @@ function Signal() {
 export default function Page() {
 	const [status, setStatus] = useState<Status>("checking");
 	const [last, setLast] = useState("");
+	const [mode, setMode] = useState<"demo" | "pilot">();
 	const check = useCallback(async (signal?: AbortSignal) => {
 		setStatus("checking");
 		let online = false;
 		try {
 			const result = await fetch("/api/health", { cache: "no-store", signal });
-			online = result.status === 204;
+			const received = result.headers.get("X-Voice-Access-Mode");
+			online =
+				result.status === 204 && (received === "pilot" || received === "demo");
+			if (
+				!signal?.aborted &&
+				(received === "pilot" || received === "demo") &&
+				online
+			)
+				setMode(received);
 		} catch {
 			/* The web server may also be offline. */
 		}
@@ -58,6 +68,10 @@ export default function Page() {
 		void check(controller.signal);
 		return () => controller.abort();
 	}, [check]);
+	if (mode === "pilot")
+		return (
+			<OwnerPilot online={status === "online"} onRetry={() => void check()} />
+		);
 	return (
 		<main>
 			<header>
@@ -82,7 +96,7 @@ export default function Page() {
 					<h1>{copy[status][0]}</h1>
 					<p>{copy[status][1]}</p>
 				</div>
-				<AudioCheck online={status === "online"} />
+				{mode === "demo" && <AudioCheck online={status === "online"} />}
 				<footer>
 					<small>{last ? `Last checked ${last}` : "Checking now…"}</small>
 					<button

@@ -9,7 +9,7 @@ export default function AssistantEditor({
 	code,
 	workspace,
 }: {
-	code: () => string;
+	code: () => string | undefined;
 	workspace: string;
 }) {
 	const [saved, setSaved] = useState<Assistant>();
@@ -25,7 +25,7 @@ export default function AssistantEditor({
 
 	async function run(action: "load" | "save" | "preview") {
 		const access = code();
-		if (!access) {
+		if (access === undefined) {
 			setMessage("Enter your local access code first.");
 			return;
 		}
@@ -34,7 +34,7 @@ export default function AssistantEditor({
 		current.current = controller;
 		const options = {
 			params: { path: { workspace } },
-			headers: { Authorization: `Bearer ${access}` },
+			headers: access ? { Authorization: `Bearer ${access}` } : undefined,
 			signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
 			cache: "no-store" as const,
 		};

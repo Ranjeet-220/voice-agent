@@ -235,6 +235,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = str(Path(tmp) / "assistant.sqlite3")
             with patch.dict(os.environ, {"ASSISTANT_DB": db_path}):
+                os.environ.pop("DATABASE_URL", None)
                 saved = settings(
                     "demo",
                     Settings(
@@ -395,7 +396,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     orig_timeout = asyncio.timeout
                     with patch(
                         "bridge.asyncio.timeout",
-                        side_effect=lambda _: orig_timeout(0.6),
+                        side_effect=lambda _: orig_timeout(4),
                     ):
                         task = asyncio.create_task(
                             bridge.dialogue_entrypoint(
@@ -410,8 +411,8 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                                 on_session_end=events.append,
                             )
                         )
-                        await asyncio.wait_for(fake.track_published.wait(), 3)
-                        await asyncio.wait_for(task, 3)
+                        await asyncio.wait_for(fake.track_published.wait(), 8)
+                        await asyncio.wait_for(task, 8)
                     return events, fake
 
                 task = asyncio.create_task(
@@ -557,6 +558,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = str(Path(tmp) / "multi.sqlite3")
             with patch.dict(os.environ, {"ASSISTANT_DB": db_path}):
+                os.environ.pop("DATABASE_URL", None)
                 # Independent assistant and hours versions per workspace.
                 settings(
                     "business-a",
@@ -716,6 +718,7 @@ class VoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = str(Path(tmp) / "playout.sqlite3")
             with patch.dict(os.environ, {"ASSISTANT_DB": db_path}):
+                os.environ.pop("DATABASE_URL", None)
                 asst = settings("business-a")
                 hrs = hours(
                     "business-a",

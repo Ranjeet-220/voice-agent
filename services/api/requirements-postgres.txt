@@ -1,0 +1,2 @@
+# Install alongside the API requirements for PostgreSQL-backed pilots.
+psycopg[binary]==3.3.10

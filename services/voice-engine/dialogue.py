@@ -71,13 +71,18 @@ async def run_dialogue(
         if not speaking and response is None and not ended.is_set():
             idle = loop.call_later(silence_seconds, ended.set)
 
+    def interrupt_response(*, notify: bool = True) -> None:
+        if response is None or response.done() or response.cancelling():
+            return
+        response.cancel()
+        if notify and on_interrupt is not None:
+            on_interrupt()
+
     def activity(active: bool) -> None:
         nonlocal speaking
         speaking = active
-        if active and response is not None:
-            response.cancel()
-            if on_interrupt is not None:
-                on_interrupt()
+        if active:
+            interrupt_response()
         update_idle()
 
     def finished(task: asyncio.Task[None]) -> None:
@@ -98,10 +103,7 @@ async def run_dialogue(
             nonlocal response
             if ended.is_set():
                 return
-            if response is not None:
-                response.cancel()
-                if on_interrupt is not None:
-                    on_interrupt()
+            interrupt_response()
             response = tasks.create_task(
                 answer_turn(question, conversation, on_reply, speaker)
             )
@@ -127,5 +129,4 @@ async def run_dialogue(
             ended.set()
             update_idle()
             listener.cancel()
-            if response is not None:
-                response.cancel()
+            interrupt_response(notify=False)

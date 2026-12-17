@@ -14,7 +14,7 @@ Use the local API and web setup below. Before starting Uvicorn, set `DEMO_ACCESS
 
 FastAPI stores the current version for the single demo workspace in `services/api/assistant.sqlite3`. Set `ASSISTANT_DB` to choose another local path. Keep this file private. Use synthetic settings only. Changing the access code rotates access to the same workspace. Each room grant includes its starting greeting and version. Instructions stay out of room tokens and grants.
 
-Each grant also stores a server-side copy of the greeting, instructions and version for that room. The local worker can retrieve it with `room_assistant(workspace, room, caller)` from `services/api/assistant.py` using the trusted workspace and dispatched identities. Use the same local database path as the API. The lookup rejects mismatched identities and expires after 120 seconds, covering the 60-second join window and 30-second demo. Issuing a new grant removes expired copies for that workspace. Never fall back to the latest settings if lookup fails. The scripted demo still does not interpret instructions.
+Each grant also stores a server-side copy of the greeting, instructions and version for that room. The local worker can retrieve it with `room_assistant(workspace, room, caller)` from `services/api/assistant.py` using the trusted workspace and dispatched identities. Use the same local database path as the API. The lookup rejects mismatched identities and expires after 120 seconds. The worker reads it during startup and retains the snapshot in memory. Issuing a new grant removes expired copies for that workspace. Never fall back to the latest settings if lookup fails. The scripted demo still does not interpret instructions.
 
 For the browser test, start the API with a disposable database path and a temporary access code. Set `R3_TEST_CODE` in the web test terminal to that same code. Run `npm run build` and `npm test -- tests/assistant.spec.ts` from `apps/web`. This test replaces the settings in the test workspace.
 
@@ -75,7 +75,7 @@ try {
 
 Use PowerShell 7.1 or newer for masked input. Wait for the worker and API to start. In a second terminal follow **Local web page** below. Enter the same code in the page, lower your speaker volume, select **Start** and grant microphone access. If blocked, allow microphone access for this site in browser settings and select **Start** again.
 
-After the one-second tone, speak for a few seconds and pause. Silero detects speech locally. A loopback test server supplies scripted text for each detected turn. The panel updates a partial line in place and finishes with “When do you open on Sunday?” regardless of what you say. No paid transcription runs. Select **Stop** to release the microphone, end playback and clear the transcript. The browser also stops after 25 seconds. Use Ctrl+C in both terminals to shut down.
+After the one-second tone, speak for a few seconds and pause. Silero detects speech locally. A loopback test server supplies scripted text for each detected turn. The panel updates a partial line in place and finishes with “When do you open on Sunday?” regardless of what you say. No paid transcription runs. Select **Stop** to release the microphone, end playback and clear the transcript. The browser allows 45 seconds for permission and startup, and uses a 135-second connected-call watchdog. The dialogue worker normally ends the call first at its 120-second job limit. Use Ctrl+C in both terminals to shut down.
 
 This loopback demo has one workspace. Its access code authorizes a fresh room with a 60-second join token and microphone-only publishing. The signing secret stays on the server. Keep the service local. A shared or deployed version needs user sign-in and organization membership checks.
 
@@ -113,7 +113,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open [Voice Agent](http://127.0.0.1:3000). The page checks the API on load and when you select **Check again**. Stop FastAPI and retry to see **API offline**. Restart FastAPI and retry to see **API connected**. The Next.js server checks the fixed local endpoint on port 8000 with a 2.5 second timeout.
+Open [Voice Agent](http://127.0.0.1:3000). The page checks the API on load and when you select **Check again**. Stop FastAPI and retry to see **API offline**. Restart FastAPI and retry to see **API connected**. By default the Next.js server checks the local endpoint on port 8000 with a 2.5 second timeout.
 
 ### Browser tests
 
@@ -125,6 +125,10 @@ To test with FastAPI stopped, run the following in the same directory.
 $env:EXPECT_OFFLINE = "1"
 try { npm.cmd test } finally { Remove-Item Env:EXPECT_OFFLINE }
 ```
+
+## Private staging
+
+See [the staging checklist](docs/saas-pilot.md). Do not expose this demo as a public SaaS.
 
 ## Offline audio replay
 
@@ -243,7 +247,7 @@ Each room grant registers a `test`-mode session bound to its authorized workspac
 
 Run `.\.venv\Scripts\python.exe services/voice-engine/check_session_end.py -v` from the repository root. Run the local LiveKit check below to verify the worker leaves the room after hangup.
 
-The demo worker reports a single shutdown reason and elapsed milliseconds to its own LiveKit job after the room tasks and listeners are released. The 30-second demo cap includes connection setup. The standalone dialogue accepts an optional synchronous `on_end` callback for the owning session. The callback receives a frozen `SessionEnd` with a monotonic duration and one of `hangup`, `silence`, `time_limit`, `provider_failure` or `error`. A failing `on_end` callback (`Exception` or `asyncio.CancelledError`) during error or cancellation unwinding is suppressed so it cannot hide the original provider exception or cancellation, while unrelated system exceptions still propagate. An interruption cancels one reply without ending the session. Caller-owned clients, tracks and sources still need to be closed by their owner.
+The demo worker reports a single shutdown reason and elapsed milliseconds to its own LiveKit job after the room tasks and listeners are released. The 120-second dialogue worker cap includes room setup. The standalone dialogue accepts an optional synchronous `on_end` callback for the owning session. The callback receives a frozen `SessionEnd` with a monotonic duration and one of `hangup`, `silence`, `time_limit`, `provider_failure` or `error`. A failing `on_end` callback (`Exception` or `asyncio.CancelledError`) during error or cancellation unwinding is suppressed so it cannot hide the original provider exception or cancellation, while unrelated system exceptions still propagate. An interruption cancels one reply without ending the session. Caller-owned clients, tracks and sources still need to be closed by their owner.
 
 For R7, use one reporting boundary per session. Bind the callback to the backend-authorized workspace and session, and keep test records separate from live totals. The event contains no identity, transcript, instructions or provider error text. This local check does not persist records or verify the two-workspace browser flow.
 
@@ -303,7 +307,7 @@ This sends detected speech to [Nova-3 multilingual](https://developers.deepgram.
 
 Save Sunday hours and try “क्या आप रविवार को खुले हैं?” followed by “When do you close?” and “और शनिवार को?” Hindi script and common Romanized Hindi phrases select Anjali. English selects Priya. Mixed-language detection is approximate. The agent asks for a weekday when it hears “कल” because the direction is ambiguous. Day and time values always come from the session's approved schedule. A test marked `no_speech` means no reply finished playback, even if some speech was detected. Inspect transcript and reply captions before Stop clears them.
 
-Wait for **Listening** before speaking. The meter shows local input volume only. If it stays flat, check the microphone name and browser input selection. The bilingual worker waits up to 22 seconds of idle time. The browser test still ends 25 seconds after Start, so ask promptly to leave time for the answer.
+Wait for **Listening** before speaking. The meter shows local input volume only. If it stays flat, check the microphone name and browser input selection. The bilingual worker waits up to 22 seconds of idle time. The browser allows up to 45 seconds for setup, then a 135-second browser watchdog. The dialogue worker normally ends the call first at its 120-second job limit.
 
 For short English greetings, select **English (India)** under **Spoken language** before Start. Hindi-only recognition is available as **हिन्दी (Hindi)**. Use the automatic choice for mixed speech. The preference is fixed for the call and can be changed after Stop. Draft captions may change while recognition is in progress. Recognition waits 400 ms between fragments in bilingual mode, and the worker ends the turn after 750 ms of silence.
 

@@ -85,7 +85,15 @@ test("interruption detaches playback immediately and keeps stale audio stopped u
 		await player.play(track);
 		const stayedStoppedOnDuplicatePlay =
 			audio.srcObject === null && player.isInterrupted();
+		const [replacement] = context
+			.createMediaStreamDestination()
+			.stream.getAudioTracks();
+		player.remove(track);
+		await player.play(replacement);
+		const stayedStoppedAfterReplacement =
+			audio.srcObject === null && player.isInterrupted();
 		const resumed = await player.resume();
+		replacement.stop();
 		const reattachedOnResume =
 			audio.srcObject !== null && !player.isInterrupted();
 		player.close();
@@ -99,6 +107,7 @@ test("interruption detaches playback immediately and keeps stale audio stopped u
 			detachedOnInterrupt,
 			interruptedState,
 			stayedStoppedOnDuplicatePlay,
+			stayedStoppedAfterReplacement,
 			resumed,
 			reattachedOnResume,
 			detachedAfterClose: audio.srcObject === null,
@@ -112,6 +121,7 @@ test("interruption detaches playback immediately and keeps stale audio stopped u
 		detachedOnInterrupt: true,
 		interruptedState: true,
 		stayedStoppedOnDuplicatePlay: true,
+		stayedStoppedAfterReplacement: true,
 		resumed: true,
 		reattachedOnResume: true,
 		detachedAfterClose: true,
@@ -186,4 +196,43 @@ test("two replies on one agent track play once and stop cleanly", async ({
 	await page.getByRole("button", { name: "Stop" }).click();
 	await expect(state).toHaveCount(0);
 	await expect(page.locator("audio")).toHaveJSProperty("srcObject", null);
+});
+
+test("a browser playback block can be retried on the same track", async ({
+	page,
+}) => {
+	await page.addScriptTag({
+		content: `window.makePlayback = ${createPlayback.toString()};`,
+	});
+	const result = await page.evaluate(async () => {
+		const make: typeof createPlayback = Reflect.get(window, "makePlayback");
+		const context = new AudioContext();
+		const [track] = context
+			.createMediaStreamDestination()
+			.stream.getAudioTracks();
+		const audio = document.createElement("audio");
+		const errors: string[] = [];
+		let attempts = 0;
+		audio.play = async () => {
+			if (++attempts === 1)
+				throw new DOMException("Audio blocked", "NotAllowedError");
+		};
+		const player = make(
+			audio,
+			() => {},
+			(error) =>
+				errors.push(error instanceof DOMException ? error.name : "unexpected"),
+		);
+		const first = await player.play(track);
+		const retry = await player.retry();
+		player.close();
+		track.stop();
+		await context.close();
+		return { first, retry, errors };
+	});
+	expect(result).toEqual({
+		first: false,
+		retry: true,
+		errors: ["NotAllowedError"],
+	});
 });

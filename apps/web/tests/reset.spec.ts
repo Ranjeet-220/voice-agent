@@ -4,7 +4,9 @@ test("reset clears active connection state, releases microphone, and reconnects"
 	page,
 }) => {
 	let grantCalls = 0;
-	await page.route("**/api/health", (route) => route.fulfill({ status: 204 }));
+	await page.route("**/api/health", (route) =>
+		route.fulfill({ status: 204, headers: { "X-Voice-Access-Mode": "demo" } }),
+	);
 	await page.route("**/room-grants", async (route) => {
 		grantCalls++;
 		if (grantCalls === 1) {
@@ -13,6 +15,7 @@ test("reset clears active connection state, releases microphone, and reconnects"
 				contentType: "application/json",
 				body: JSON.stringify({
 					token: "not-a-livekit-token",
+					server_url: "ws://127.0.0.1:7880",
 					greeting: "Hello from session 1",
 					version: 1,
 				}),
@@ -187,4 +190,49 @@ test("interruption stops stale playback and reset reconnects a clean session", a
 		outcome: "no_speech",
 	});
 	await expect(state).toHaveCount(0);
+});
+
+test("waits for microphone permission and uses the audio endpoint from the grant", async ({
+	page,
+}) => {
+	let joined = 0;
+	await page.clock.install();
+	await page.routeWebSocket("wss://audio.pilot.invalid/**", () => joined++);
+	await page.route("**/api/health", (route) =>
+		route.fulfill({ status: 204, headers: { "X-Voice-Access-Mode": "demo" } }),
+	);
+	await page.route("**/room-grants", (route) =>
+		route.fulfill({
+			json: {
+				token: "fixture-token",
+				server_url: "wss://audio.pilot.invalid",
+				greeting: "Hello",
+				version: 1,
+			},
+		}),
+	);
+	await page.addInitScript(() => {
+		navigator.mediaDevices.getUserMedia = async () =>
+			new Promise<MediaStream>((resolve) => {
+				Object.assign(window, {
+					resolvePilotMic: () => {
+						const context = new AudioContext();
+						resolve(context.createMediaStreamDestination().stream);
+					},
+				});
+			});
+	});
+	await page.goto("/");
+	await page.getByLabel("Local access code").fill("fixture-code");
+	await page.getByRole("button", { name: "Start" }).click();
+	await expect(
+		page.getByText("Allow microphone access to continue."),
+	).toBeVisible();
+	await page.clock.fastForward(30000);
+	await expect(
+		page.getByText("Allow microphone access to continue."),
+	).toBeVisible();
+	await page.evaluate(() => Reflect.get(window, "resolvePilotMic")());
+	await expect.poll(() => joined).toBe(1);
+	await page.getByRole("button", { name: "Reset" }).click();
 });

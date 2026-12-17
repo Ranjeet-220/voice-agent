@@ -5,17 +5,17 @@ import json
 import os
 import re
 import secrets
-import sqlite3
 import time
 from collections.abc import AsyncIterator
-from contextlib import closing
-from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from database import Connection, connection_scope
+from pilot_auth import access_mode, authorized_workspace
 
 router = APIRouter()
 
@@ -64,9 +64,21 @@ def _configured_workspaces() -> dict[str, str]:
 
 
 def authorize(
-    auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())],
+    request: Request,
+    auth: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ],
     x_workspace: Annotated[str | None, Header(alias="X-Workspace")] = None,
 ) -> str:
+    if access_mode() == "pilot":
+        path_workspace = request.path_params.get("workspace")
+        if path_workspace and x_workspace is not None and path_workspace != x_workspace:
+            raise HTTPException(403, "Access denied for this workspace")
+        return authorized_workspace(request, path_workspace or x_workspace)
+    if auth is None:
+        raise HTTPException(
+            401, "Not authenticated", headers={"WWW-Authenticate": "Bearer"}
+        )
     codes = _configured_workspaces()
     token_bytes = auth.credentials.encode()
     matched: str | None = None
@@ -123,28 +135,26 @@ class BusinessHours(HoursUpdate):
     version: int
 
 
-def _database() -> sqlite3.Connection:
-    return sqlite3.connect(
-        os.getenv("ASSISTANT_DB") or Path(__file__).with_name("assistant.sqlite3")
-    )
-
-
-def settings(workspace: str, update: Settings | None = None) -> Assistant:
-    with closing(_database()) as db, db:
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS assistants (
-                workspace TEXT PRIMARY KEY, version INTEGER NOT NULL,
-                greeting TEXT NOT NULL, instructions TEXT NOT NULL
-            )"""
-        )
+def settings(
+    workspace: str, update: Settings | None = None, *, db: Connection | None = None
+) -> Assistant:
+    with connection_scope(db) as conn:
+        if conn.dialect == "sqlite":
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS assistants (
+                    workspace TEXT PRIMARY KEY, version INTEGER NOT NULL,
+                    greeting TEXT NOT NULL, instructions TEXT NOT NULL
+                )"""
+            )
         if update:
-            db.execute(
+            conn.lock_writes()
+            conn.execute(
                 """INSERT INTO assistants VALUES (?, 1, ?, ?)
-                   ON CONFLICT(workspace) DO UPDATE SET version=version+1,
+                   ON CONFLICT(workspace) DO UPDATE SET version=assistants.version+1,
                    greeting=excluded.greeting, instructions=excluded.instructions""",
                 (workspace, update.greeting, update.instructions),
             )
-        row = db.execute(
+        row = conn.execute(
             "SELECT version, greeting, instructions FROM assistants WHERE workspace=?",
             (workspace,),
         ).fetchone()
@@ -157,25 +167,29 @@ def settings(workspace: str, update: Settings | None = None) -> Assistant:
     return Assistant(version=row[0], greeting=row[1], instructions=row[2])
 
 
-def hours(workspace: str, update: HoursUpdate | None = None) -> BusinessHours:
-    with closing(_database()) as db, db:
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS business_hours (
-                workspace TEXT PRIMARY KEY, version INTEGER NOT NULL,
-                days_json TEXT NOT NULL
-            )"""
-        )
+def hours(
+    workspace: str, update: HoursUpdate | None = None, *, db: Connection | None = None
+) -> BusinessHours:
+    with connection_scope(db) as conn:
+        if conn.dialect == "sqlite":
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS business_hours (
+                    workspace TEXT PRIMARY KEY, version INTEGER NOT NULL,
+                    days_json TEXT NOT NULL
+                )"""
+            )
         if update is not None:
+            conn.lock_writes()
             serialized = json.dumps(
                 update.model_dump(mode="json")["days"], sort_keys=True
             )
-            db.execute(
+            conn.execute(
                 """INSERT INTO business_hours VALUES (?, 1, ?)
-                   ON CONFLICT(workspace) DO UPDATE SET version=version+1,
+                   ON CONFLICT(workspace) DO UPDATE SET version=business_hours.version+1,
                    days_json=excluded.days_json""",
                 (workspace, serialized),
             )
-        row = db.execute(
+        row = conn.execute(
             "SELECT version, days_json FROM business_hours WHERE workspace=?",
             (workspace,),
         ).fetchone()
@@ -185,7 +199,9 @@ def hours(workspace: str, update: HoursUpdate | None = None) -> BusinessHours:
     return BusinessHours(workspace=workspace, version=row[0], days=validated.days)
 
 
-def _prepare_rooms(db: sqlite3.Connection) -> None:
+def _prepare_rooms(db: Connection) -> None:
+    if db.dialect != "sqlite":
+        return
     db.execute(
         """CREATE TABLE IF NOT EXISTS room_assistants (
             workspace TEXT NOT NULL, room TEXT NOT NULL, caller TEXT NOT NULL,
@@ -195,7 +211,9 @@ def _prepare_rooms(db: sqlite3.Connection) -> None:
     )
 
 
-def _prepare_room_hours(db: sqlite3.Connection) -> None:
+def _prepare_room_hours(db: Connection) -> None:
+    if db.dialect != "sqlite":
+        return
     db.execute(
         """CREATE TABLE IF NOT EXISTS room_hours (
             workspace TEXT NOT NULL, room TEXT NOT NULL, caller TEXT NOT NULL,
@@ -205,16 +223,24 @@ def _prepare_room_hours(db: sqlite3.Connection) -> None:
     )
 
 
-def pin_assistant(workspace: str, room: str, caller: str, snapshot: Assistant) -> None:
+def pin_assistant(
+    workspace: str,
+    room: str,
+    caller: str,
+    snapshot: Assistant,
+    *,
+    db: Connection | None = None,
+) -> None:
     """Cover the 60-second grant and 30-second demo with a startup margin."""
     now = int(time.time())
-    with closing(_database()) as db, db:
-        _prepare_rooms(db)
-        db.execute(
+    with connection_scope(db) as conn:
+        conn.lock_writes()
+        _prepare_rooms(conn)
+        conn.execute(
             "DELETE FROM room_assistants WHERE workspace=? AND expires_at<=?",
             (workspace, now),
         )
-        db.execute(
+        conn.execute(
             """INSERT INTO room_assistants
                (workspace, room, caller, version, greeting, instructions, expires_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -230,17 +256,25 @@ def pin_assistant(workspace: str, room: str, caller: str, snapshot: Assistant) -
         )
 
 
-def pin_hours(workspace: str, room: str, caller: str, snapshot: BusinessHours) -> None:
+def pin_hours(
+    workspace: str,
+    room: str,
+    caller: str,
+    snapshot: BusinessHours,
+    *,
+    db: Connection | None = None,
+) -> None:
     """Pin the authorized schedule for one room session."""
     now = int(time.time())
     serialized = json.dumps(snapshot.model_dump(mode="json")["days"], sort_keys=True)
-    with closing(_database()) as db, db:
-        _prepare_room_hours(db)
-        db.execute(
+    with connection_scope(db) as conn:
+        conn.lock_writes()
+        _prepare_room_hours(conn)
+        conn.execute(
             "DELETE FROM room_hours WHERE workspace=? AND expires_at<=?",
             (workspace, now),
         )
-        db.execute(
+        conn.execute(
             """INSERT INTO room_hours
                (workspace, room, caller, version, days_json, expires_at)
                VALUES (?, ?, ?, ?, ?, ?)""",
@@ -260,7 +294,7 @@ def room_workspace(room: str, caller: str) -> str:
     if not room or not caller:
         raise PermissionError("Missing session identity")
     now = int(time.time())
-    with closing(_database()) as db, db:
+    with connection_scope() as db:
         _prepare_rooms(db)
         _prepare_room_hours(db)
         assistant_rows = db.execute(
@@ -285,7 +319,7 @@ def room_workspace(room: str, caller: str) -> str:
 
 def room_assistant(workspace: str, room: str, caller: str) -> Assistant:
     """Server-only lookup using the authorized workspace and dispatched identities."""
-    with closing(_database()) as db, db:
+    with connection_scope() as db:
         _prepare_rooms(db)
         row = db.execute(
             """SELECT version, greeting, instructions FROM room_assistants
@@ -299,7 +333,7 @@ def room_assistant(workspace: str, room: str, caller: str) -> Assistant:
 
 def room_hours(workspace: str, room: str, caller: str) -> BusinessHours:
     """Server-only schedule lookup using the authorized workspace and identities."""
-    with closing(_database()) as db, db:
+    with connection_scope() as db:
         _prepare_room_hours(db)
         row = db.execute(
             """SELECT version, days_json FROM room_hours
@@ -348,7 +382,7 @@ def preview(workspace: Workspace) -> StreamingResponse:
         # Simulate a worker replying to the demo Sunday question.
         yield snapshot.greeting + "\n\n"
         for part in (
-            "I don’t have ",
+            "I don't have ",
             "confirmed Sunday hours. ",
             "Which location do you mean?",
         ):

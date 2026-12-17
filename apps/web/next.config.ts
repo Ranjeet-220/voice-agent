@@ -1,45 +1,57 @@
 import type { NextConfig } from "next";
 
+import { apiOrigin } from "./server-api";
+
 const config: NextConfig = {
 	devIndicators: false,
 	async rewrites() {
+		const origin = apiOrigin();
 		return [
-			{ source: "/assistant", destination: "http://127.0.0.1:8000/assistant" },
+			{ source: "/auth/login", destination: `${origin}/auth/login` },
+			{ source: "/auth/logout", destination: `${origin}/auth/logout` },
+			{ source: "/auth/me", destination: `${origin}/auth/me` },
+			{
+				source: "/caller/room-grants",
+				destination: `${origin}/caller/room-grants`,
+			},
+			{
+				source: "/workspaces/:workspace/caller-link",
+				destination: `${origin}/workspaces/:workspace/caller-link`,
+			},
+			{ source: "/assistant", destination: `${origin}/assistant` },
 			{
 				source: "/assistant/preview",
-				destination: "http://127.0.0.1:8000/assistant/preview",
+				destination: `${origin}/assistant/preview`,
 			},
-			{ source: "/hours", destination: "http://127.0.0.1:8000/hours" },
-			{ source: "/sessions", destination: "http://127.0.0.1:8000/sessions" },
+			{ source: "/hours", destination: `${origin}/hours` },
+			{ source: "/sessions", destination: `${origin}/sessions` },
 			{
 				source: "/room-grants",
-				destination: "http://127.0.0.1:8000/room-grants",
+				destination: `${origin}/room-grants`,
 			},
 			{
 				source: "/workspaces/:workspace/assistant",
-				destination: "http://127.0.0.1:8000/workspaces/:workspace/assistant",
+				destination: `${origin}/workspaces/:workspace/assistant`,
 			},
 			{
 				source: "/workspaces/:workspace/assistant/preview",
-				destination:
-					"http://127.0.0.1:8000/workspaces/:workspace/assistant/preview",
+				destination: `${origin}/workspaces/:workspace/assistant/preview`,
 			},
 			{
 				source: "/workspaces/:workspace/hours",
-				destination: "http://127.0.0.1:8000/workspaces/:workspace/hours",
+				destination: `${origin}/workspaces/:workspace/hours`,
 			},
 			{
 				source: "/workspaces/:workspace/room-grants",
-				destination: "http://127.0.0.1:8000/workspaces/:workspace/room-grants",
+				destination: `${origin}/workspaces/:workspace/room-grants`,
 			},
 			{
 				source: "/workspaces/:workspace/sessions",
-				destination: "http://127.0.0.1:8000/workspaces/:workspace/sessions",
+				destination: `${origin}/workspaces/:workspace/sessions`,
 			},
 			{
 				source: "/workspaces/:workspace/sessions/:session_id/end",
-				destination:
-					"http://127.0.0.1:8000/workspaces/:workspace/sessions/:session_id/end",
+				destination: `${origin}/workspaces/:workspace/sessions/:session_id/end`,
 			},
 		];
 	},

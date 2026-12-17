@@ -1,4 +1,7 @@
 param([switch]$UpdateKey)
+if (Test-Path Env:DATABASE_URL) {
+    throw 'This local demo requires DATABASE_URL to be unset. Use a fresh shell to keep the real database safe.'
+}
 $ErrorActionPreference='Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot "..\.."))
 $Host.UI.RawUI.WindowTitle='Voice Agent | Hindi + English'

@@ -95,6 +95,11 @@ def _api_module(name: str) -> Any:
     return importlib.import_module(name)
 
 
+def check_postgres_readiness() -> None:
+    if "DATABASE_URL" in os.environ:
+        _api_module("database").check_ready()
+
+
 def default_workspace_lookup(room: str, caller: str) -> str:
     return cast(WorkspaceLookup, _api_module("assistant").room_workspace)(room, caller)
 
@@ -126,14 +131,17 @@ def default_session_complete(
     duration_ms: int,
 ) -> object:
     complete = _api_module("sessions").complete_session
-    return complete(
-        workspace,
-        room,
-        caller,
-        reason=reason,
-        outcome=outcome,
-        duration_ms=duration_ms,
-    )
+    try:
+        return complete(
+            workspace,
+            room,
+            caller,
+            reason=reason,
+            outcome=outcome,
+            duration_ms=duration_ms,
+        )
+    except _api_module("database").DatabaseError:
+        raise OSError("Could not persist voice session") from None
 
 
 def _deepgram_key() -> str:
@@ -347,7 +355,7 @@ async def _run_voice_job(
             nonlocal answered
             answered = True
 
-        deadline = asyncio.timeout(30)
+        deadline = asyncio.timeout(120)
         try:
             async with deadline:
                 reason = await _run_voice_room(
@@ -583,6 +591,7 @@ def create_dialogue_server(
         host="127.0.0.1",
         port=0,
         num_idle_processes=1,
+        initialize_process_timeout=30.0,
         load_fnc=lambda worker: min(1.0, len(worker.active_jobs) / 3),
         load_threshold=1.0,
     )

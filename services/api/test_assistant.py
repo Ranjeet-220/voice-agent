@@ -27,11 +27,13 @@ class AssistantTests(TestCase):
             patch.dict(
                 os.environ,
                 DEMO_ACCESS_CODE=code,
+                VOICE_ACCESS_MODE="demo",
                 ASSISTANT_DB=str(Path(directory) / "test.db"),
                 LIVEKIT_API_KEY="local",
                 LIVEKIT_API_SECRET=secrets.token_hex(32),
             )
         )
+        os.environ.pop("DATABASE_URL", None)
         self.client = self.enterContext(TestClient(app))
         self.headers = {"Authorization": f"Bearer {code}"}
         self.body = {"greeting": " Welcome! ", "instructions": "Be brief."}

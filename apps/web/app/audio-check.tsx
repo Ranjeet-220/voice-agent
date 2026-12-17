@@ -12,6 +12,7 @@ import createClient from "openapi-fetch";
 import { useEffect, useRef, useState } from "react";
 import type { components, paths } from "../../../packages/api-client/schema";
 import AssistantEditor from "./assistant";
+import CallerLink from "./caller-link";
 import HoursEditor from "./hours";
 import { createPlayback } from "./playback";
 import SessionsReview from "./sessions";
@@ -28,8 +29,26 @@ const initial =
 type SessionReason = components["schemas"]["SessionEndRequest"]["reason"];
 type SessionOutcome = components["schemas"]["SessionEndRequest"]["outcome"];
 
-export default function AudioCheck({ online }: { online: boolean }) {
-	const [workspace, setWorkspace] = useState("demo");
+type Audience =
+	| { kind: "demo" }
+	| { kind: "owner"; workspaces: string[] }
+	| { kind: "caller"; token: string };
+
+export default function AudioCheck({
+	online,
+	audience = { kind: "demo" },
+}: {
+	online: boolean;
+	audience?: Audience;
+}) {
+	const [workspace, setWorkspace] = useState(
+		audience.kind === "owner" ? (audience.workspaces[0] ?? "") : "demo",
+	);
+	function demoCode() {
+		return audience.kind === "demo"
+			? access.current?.value.trim() || undefined
+			: "";
+	}
 	const [language, setLanguage] = useState("multi");
 	const [active, setActive] = useState(false);
 	const [speaking, setSpeaking] = useState(false);
@@ -43,6 +62,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 	const audio = useRef<HTMLAudioElement>(null);
 	const level = useRef<HTMLMeterElement>(null);
 	const [inputName, setInputName] = useState("");
+	const [playbackBlocked, setPlaybackBlocked] = useState(false);
+	const enablePlayback = useRef<(() => Promise<void>) | null>(null);
 	const pendingDisconnect = useRef<Promise<void>>(Promise.resolve());
 	const speakingRef = useRef(false);
 	const current = useRef<
@@ -78,8 +99,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 
 	async function start() {
 		if (current.current) return;
-		const code = access.current?.value.trim();
-		if (!code) {
+		const code = demoCode();
+		if (audience.kind === "demo" && !code) {
 			setMessage("Enter your local access code.");
 			access.current?.focus();
 			return;
@@ -97,12 +118,21 @@ export default function AudioCheck({ online }: { online: boolean }) {
 		let replyRevision = 0;
 		let replyFloor = 0;
 		let sessionId: string | undefined;
-		const startedAt = performance.now();
+		let connectedAt: number | undefined;
+		let timer: ReturnType<typeof setTimeout>;
 		let answered = false;
 		let micReady = false;
 		let agentReady = false;
 		let heardInput = false;
 		let heardOutput = false;
+		function beginConnectedCall() {
+			if (!micReady || !agentReady || connectedAt !== undefined) return;
+			connectedAt = performance.now();
+			clearTimeout(timer);
+			// The worker ends calls first; this is only a client-side safety net.
+			timer = setTimeout(() => stop(endStatus(), "time_limit"), 135000);
+			setListening(true);
+		}
 		function endStatus() {
 			if (!agentReady) return "Assistant did not connect. Start again.";
 			if (heardOutput || answered) return "Test ended. Microphone off.";
@@ -114,7 +144,6 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				? "Mic activity detected, but no words recognized. Try a full question, then pause."
 				: "No microphone signal. Check the input selected in your browser.";
 		}
-		const timer = setTimeout(() => stop(endStatus(), "time_limit"), 25000);
 		function stop(
 			reason: string,
 			endReason: SessionReason = "hangup",
@@ -126,10 +155,12 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			controller.abort();
 			const endingSessionId = sessionId;
 			sessionId = undefined;
-			if (endingSessionId) {
+			if (endingSessionId && audience.kind !== "caller") {
 				const durationMs = Math.max(
 					0,
-					Math.round(performance.now() - startedAt),
+					connectedAt === undefined
+						? 0
+						: Math.round(performance.now() - connectedAt),
 				);
 				const outcome: SessionOutcome =
 					endOutcome ?? (answered ? "answered" : "no_speech");
@@ -141,7 +172,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 								session_id: endingSessionId,
 							},
 						},
-						headers: { Authorization: `Bearer ${code}` },
+						headers: code ? { Authorization: `Bearer ${code}` } : undefined,
 						body: {
 							reason: endReason,
 							outcome,
@@ -156,6 +187,8 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			setGreeting("");
 			mic?.stop();
 			playback?.close();
+			enablePlayback.current = null;
+			setPlaybackBlocked(false);
 			speakingRef.current = false;
 			setListening(false);
 			setSpeaking(false);
@@ -195,6 +228,15 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			if (wasPlaying) setMessage("Playback interrupted. Listening…");
 		}
 		current.current = stop;
+		timer = setTimeout(
+			() =>
+				stop(
+					"Microphone or connection timed out. Try again.",
+					"error",
+					"failed",
+				),
+			45000,
+		);
 		setLines([]);
 		setReplies([]);
 		setGreeting("");
@@ -214,25 +256,66 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					speakingRef.current = value;
 					setSpeaking(value);
 				},
-				() => stop("Allow audio playback and try again.", "error", "failed"),
-			);
-			const { data, response } = await client.POST(
-				"/workspaces/{workspace}/room-grants",
-				{
-					params: { path: { workspace: targetWorkspace } },
-					headers: { Authorization: `Bearer ${code}` },
-					signal: controller.signal,
-					cache: "no-store",
+				(error) => {
+					if (
+						error instanceof DOMException &&
+						error.name === "NotAllowedError"
+					) {
+						setPlaybackBlocked(true);
+						setMessage("Tap Enable sound to hear the assistant.");
+						return;
+					}
+					stop(
+						"Could not play assistant audio. Start again.",
+						"error",
+						"failed",
+					);
 				},
 			);
+			enablePlayback.current = async () => {
+				const started = await playback?.retry();
+				if (!started || controller.signal.aborted) return;
+				agentReady = true;
+				setPlaybackBlocked(false);
+				beginConnectedCall();
+				setMessage("Assistant audio connected.");
+			};
+			const grant =
+				audience.kind === "caller"
+					? await fetch("/caller/room-grants", {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({ token: audience.token }),
+							credentials: "omit",
+							signal: controller.signal,
+							cache: "no-store",
+						}).then(async (response) => ({
+							response,
+							data: response.ok
+								? ((await response.json()) as components["schemas"]["RoomGrant"])
+								: undefined,
+						}))
+					: await client.POST("/workspaces/{workspace}/room-grants", {
+							params: { path: { workspace: targetWorkspace } },
+							headers: code ? { Authorization: `Bearer ${code}` } : undefined,
+							signal: controller.signal,
+							cache: "no-store",
+						});
+			const { data, response } = grant;
 			if (controller.signal.aborted) return;
 			if (!data) {
 				stop(
-					response.status === 401
-						? "Check your local access code."
-						: response.status === 403
-							? "Access denied for this workspace."
-							: "Local audio is unavailable. Check the API configuration.",
+					audience.kind === "caller"
+						? response.status === 429
+							? "This assistant is busy. Try again later."
+							: "This call link could not start a call. Ask the business for a fresh link."
+						: response.status === 401
+							? audience.kind === "owner"
+								? "Your session expired. Sign in again."
+								: "Check your local access code."
+							: response.status === 403
+								? "Access denied for this workspace."
+								: "Audio is unavailable. Check the API configuration.",
 					"error",
 					"failed",
 				);
@@ -262,7 +345,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					publication.kind !== Track.Kind.Audio
 				)
 					return;
-				if (lastReplySegment >= minReplySegment || minReplySegment === 1) {
+				if (lastReplySegment >= minReplySegment) {
 					void playback?.resume();
 				}
 			});
@@ -335,7 +418,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				void playback?.play(track.mediaStreamTrack).then((started) => {
 					if (started && !controller.signal.aborted) {
 						agentReady = true;
-						setListening(micReady);
+						beginConnectedCall();
 						setMessage(
 							publication.trackName === "test-tone"
 								? "Test tone received. Speak, then pause to see a sample transcript."
@@ -380,7 +463,7 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				{ once: true },
 			);
 			setMessage("Microphone on. Connecting to LiveKit…");
-			await room.connect("ws://127.0.0.1:7880", data.token);
+			await room.connect(data.server_url, data.token);
 			if (controller.signal.aborted) {
 				await room.disconnect();
 				return;
@@ -392,13 +475,13 @@ export default function AudioCheck({ online }: { online: boolean }) {
 			});
 			if (!controller.signal.aborted) {
 				micReady = true;
-				setListening(agentReady);
+				beginConnectedCall();
 			}
 		} catch (error) {
 			stop(
 				error instanceof DOMException && error.name === "NotAllowedError"
 					? "Microphone blocked. Allow access in your browser and try again."
-					: "Could not start audio. Check your microphone and local LiveKit server.",
+					: "Could not start audio. Check your microphone and connection, then try again.",
 				"error",
 				"failed",
 			);
@@ -406,20 +489,34 @@ export default function AudioCheck({ online }: { online: boolean }) {
 	}
 	return (
 		<div className="audio-check">
-			<label htmlFor="workspace">Workspace</label>
-			<select
-				id="workspace"
-				value={workspace}
-				disabled={active}
-				onChange={(event) => {
-					setWorkspace(event.target.value);
-					setEpoch((value) => value + 1);
-				}}
-			>
-				<option value="demo">Demo workspace</option>
-				<option value="business-a">Business A</option>
-				<option value="business-b">Business B</option>
-			</select>
+			{audience.kind !== "caller" && (
+				<>
+					<label htmlFor="workspace">Workspace</label>
+					<select
+						id="workspace"
+						value={workspace}
+						disabled={active}
+						onChange={(event) => {
+							setWorkspace(event.target.value);
+							setEpoch((value) => value + 1);
+						}}
+					>
+						{audience.kind === "demo" ? (
+							<>
+								<option value="demo">Demo workspace</option>
+								<option value="business-a">Business A</option>
+								<option value="business-b">Business B</option>
+							</>
+						) : (
+							audience.workspaces.map((name) => (
+								<option key={name} value={name}>
+									{name}
+								</option>
+							))
+						)}
+					</select>
+				</>
+			)}
 			<label htmlFor="speech-language">Spoken language</label>
 			<select
 				id="speech-language"
@@ -431,16 +528,20 @@ export default function AudioCheck({ online }: { online: boolean }) {
 				<option value="en-IN">English (India)</option>
 				<option value="hi">हिन्दी (Hindi)</option>
 			</select>
-			<label htmlFor="access">Local access code</label>
-			<input
-				type="password"
-				id="access"
-				ref={access}
-				onChange={() => setEpoch((value) => value + 1)}
-				disabled={active}
-				autoComplete="off"
-				placeholder="Enter your demo code"
-			/>
+			{audience.kind === "demo" && (
+				<>
+					<label htmlFor="access">Local access code</label>
+					<input
+						type="password"
+						id="access"
+						ref={access}
+						onChange={() => setEpoch((value) => value + 1)}
+						disabled={active}
+						autoComplete="off"
+						placeholder="Enter your demo code"
+					/>
+				</>
+			)}
 			{active ? (
 				<div className="session-actions">
 					<button
@@ -467,6 +568,11 @@ export default function AudioCheck({ online }: { online: boolean }) {
 						</button>
 					)}
 				</div>
+			)}
+			{active && playbackBlocked && (
+				<button type="button" onClick={() => void enablePlayback.current?.()}>
+					Enable sound
+				</button>
 			)}
 			{active && (listening || speaking) && (
 				<div
@@ -521,23 +627,28 @@ export default function AudioCheck({ online }: { online: boolean }) {
 					))}
 				</section>
 			)}
-			<div hidden={active}>
-				<AssistantEditor
-					key={`assistant-${workspace}-${epoch}`}
-					code={() => access.current?.value.trim() ?? ""}
-					workspace={workspace}
-				/>
-				<HoursEditor
-					key={`hours-${workspace}-${epoch}`}
-					code={() => access.current?.value.trim() ?? ""}
-					workspace={workspace}
-				/>
-				<SessionsReview
-					key={`sessions-${workspace}-${epoch}`}
-					code={() => access.current?.value.trim() ?? ""}
-					workspace={workspace}
-				/>
-			</div>
+			{audience.kind !== "caller" && (
+				<div hidden={active}>
+					{audience.kind === "owner" && (
+						<CallerLink key={workspace} workspace={workspace} />
+					)}
+					<AssistantEditor
+						key={`assistant-${workspace}-${epoch}`}
+						code={demoCode}
+						workspace={workspace}
+					/>
+					<HoursEditor
+						key={`hours-${workspace}-${epoch}`}
+						code={demoCode}
+						workspace={workspace}
+					/>
+					<SessionsReview
+						key={`sessions-${workspace}-${epoch}`}
+						code={demoCode}
+						workspace={workspace}
+					/>
+				</div>
+			)}
 			<audio ref={audio}>
 				<track kind="captions" />
 			</audio>

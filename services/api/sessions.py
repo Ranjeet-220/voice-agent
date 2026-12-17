@@ -1,10 +1,7 @@
 """Private per-workspace test conversation records and live session totals."""
 
-import os
-import sqlite3
 import time
 from contextlib import closing
-from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -12,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from assistant import Workspace, scoped_workspace
+from database import Connection, connect, connection_scope
 
 router = APIRouter()
 
@@ -56,13 +54,9 @@ class SessionReview(BaseModel):
     test_sessions: list[SessionRecord]
 
 
-def _database() -> sqlite3.Connection:
-    return sqlite3.connect(
-        os.getenv("ASSISTANT_DB") or Path(__file__).with_name("assistant.sqlite3")
-    )
-
-
-def _prepare_sessions(db: sqlite3.Connection) -> None:
+def _prepare_sessions(db: Connection) -> None:
+    if db.dialect != "sqlite":
+        return
     db.execute(
         """CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,
@@ -96,7 +90,7 @@ def _prepare_sessions(db: sqlite3.Connection) -> None:
 
 
 def _expire_abandoned_sessions(
-    db: sqlite3.Connection, workspace: str, now: int
+    db: Connection, workspace: str, now: int, *, session_id: str | None = None
 ) -> None:
     db.execute(
         """UPDATE sessions
@@ -107,8 +101,9 @@ def _expire_abandoned_sessions(
                duration_ms=COALESCE(duration_ms, 0),
                ended_at=?
            WHERE workspace=? AND status='pending'
-             AND COALESCE(claimed_at, created_at)<=?""",
-        (now, workspace, now - ABANDONED_SESSION_TTL),
+             AND COALESCE(claimed_at, created_at)<=?
+             AND (CAST(? AS TEXT) IS NULL OR (id=? AND mode='test'))""",
+        (now, workspace, now - ABANDONED_SESSION_TTL, session_id, session_id),
     )
 
 
@@ -119,14 +114,16 @@ def register_session(
     *,
     mode: SessionMode = "test",
     assistant_version: int = 0,
+    db: Connection | None = None,
 ) -> str:
     """Register one pending session scoped strictly to its authorized workspace."""
     session_id = f"sess-{uuid4().hex}"
     now = int(time.time())
-    with closing(_database()) as db, db:
-        _prepare_sessions(db)
-        _expire_abandoned_sessions(db, workspace, now)
-        db.execute(
+    with connection_scope(db) as conn:
+        conn.lock_writes()
+        _prepare_sessions(conn)
+        _expire_abandoned_sessions(conn, workspace, now)
+        conn.execute(
             """INSERT INTO sessions (
                 id, workspace, room, caller, mode, status,
                 assistant_version, worker_claimed, created_at
@@ -139,9 +136,8 @@ def register_session(
 def claim_session(workspace: str, room: str, caller: str) -> str:
     """Atomically and idempotently claim worker ownership for one session."""
     now = int(time.time())
-    with closing(_database()) as db:
-        db.isolation_level = None
-        db.execute("BEGIN IMMEDIATE")
+    with closing(connect()) as db:
+        db.begin(write=True)
         try:
             _prepare_sessions(db)
             row = db.execute(
@@ -155,7 +151,7 @@ def claim_session(workspace: str, room: str, caller: str) -> str:
             status = str(row[1])
             completed_by = row[2]
             if status == "completed" and completed_by == "worker":
-                db.execute("COMMIT")
+                db.commit()
                 return session_id
             db.execute(
                 """UPDATE sessions
@@ -163,11 +159,10 @@ def claim_session(workspace: str, room: str, caller: str) -> str:
                    WHERE id=? AND workspace=?""",
                 (now, session_id, workspace),
             )
-            db.execute("COMMIT")
+            db.commit()
             return session_id
         except BaseException:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
+            db.rollback()
             raise
 
 
@@ -197,9 +192,8 @@ def complete_session(
 ) -> SessionRecord:
     """Authoritative worker completion bound to workspace, room, and caller."""
     now = int(time.time())
-    with closing(_database()) as db:
-        db.isolation_level = None
-        db.execute("BEGIN IMMEDIATE")
+    with closing(connect()) as db:
+        db.begin(write=True)
         try:
             _prepare_sessions(db)
             row = db.execute(
@@ -227,10 +221,9 @@ def complete_session(
                    FROM sessions WHERE id=? AND workspace=? AND status='completed'""",
                 (session_id, workspace),
             ).fetchone()
-            db.execute("COMMIT")
+            db.commit()
         except BaseException:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
+            db.rollback()
             raise
     if completed is None:
         raise PermissionError("Session record unavailable")
@@ -247,23 +240,23 @@ def finish_session_by_id(
 ) -> SessionRecord | None:
     """Finalize an unclaimed authorized test session without overriding worker ownership."""
     now = int(time.time())
-    with closing(_database()) as db:
-        db.isolation_level = None
-        db.execute("BEGIN IMMEDIATE")
+    with closing(connect()) as db:
+        db.begin(write=True)
         try:
             _prepare_sessions(db)
+            _expire_abandoned_sessions(db, workspace, now, session_id=session_id)
             row = db.execute(
                 """SELECT mode, status, worker_claimed FROM sessions
                    WHERE id=? AND workspace=?""",
                 (session_id, workspace),
             ).fetchone()
             if row is None or str(row[0]) != "test":
-                db.execute("COMMIT")
+                db.commit()
                 return None
             status = str(row[1])
             worker_claimed = int(row[2])
             if worker_claimed and status == "pending":
-                db.execute("COMMIT")
+                db.commit()
                 raise SessionOwnedError("Worker owns active session")
             if status == "pending":
                 db.execute(
@@ -280,10 +273,9 @@ def finish_session_by_id(
                    FROM sessions WHERE id=? AND workspace=? AND status='completed'""",
                 (session_id, workspace),
             ).fetchone()
-            db.execute("COMMIT")
+            db.commit()
         except BaseException:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
+            db.rollback()
             raise
     return _row_to_record(completed) if completed is not None else None
 
@@ -319,7 +311,8 @@ def record_live_session(
 def review_sessions(workspace: str) -> SessionReview:
     """Return live totals (excluding tests) and private test records for one workspace."""
     now = int(time.time())
-    with closing(_database()) as db, db:
+    with connection_scope() as db:
+        db.lock_writes()
         _prepare_sessions(db)
         _expire_abandoned_sessions(db, workspace, now)
         totals_row = db.execute(
@@ -336,7 +329,7 @@ def review_sessions(workspace: str) -> SessionReview:
                       assistant_version, ended_at
                FROM sessions
                WHERE workspace=? AND mode='test' AND status='completed'
-               ORDER BY ended_at DESC, rowid DESC
+               ORDER BY ended_at DESC, created_at DESC, id DESC
                LIMIT 50""",
             (workspace,),
         ).fetchall()

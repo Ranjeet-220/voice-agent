@@ -2,7 +2,7 @@
 export function createPlayback(
 	output: HTMLAudioElement,
 	onSpeaking: (speaking: boolean) => void,
-	onFailure: () => void,
+	onFailure: (error: unknown) => void,
 ) {
 	const context = new AudioContext();
 	const analyser = context.createAnalyser();
@@ -62,8 +62,8 @@ export function createPlayback(
 			await Promise.all([context.resume(), output.play()]);
 			if (current === attachment) stopDrain();
 			return current === attachment;
-		} catch {
-			if (current === attachment) onFailure();
+		} catch (error) {
+			if (current === attachment) onFailure(error);
 			return false;
 		}
 	}
@@ -93,7 +93,6 @@ export function createPlayback(
 		if (track !== active) return;
 		track.removeEventListener("ended", ended);
 		active = undefined;
-		interrupted = false;
 		detach();
 	}
 	return {
@@ -108,8 +107,17 @@ export function createPlayback(
 			if (active) remove(active);
 			active = track;
 			track.addEventListener("ended", ended);
-			interrupted = false;
+			if (interrupted) {
+				startDrain(track);
+				return false;
+			}
 			return attach(track);
+		},
+		async retry() {
+			if (closed || !active || interrupted || active.readyState === "ended")
+				return false;
+			detach(false);
+			return attach(active);
 		},
 		interrupt() {
 			if (closed || interrupted) return;

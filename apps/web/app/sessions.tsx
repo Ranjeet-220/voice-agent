@@ -14,7 +14,7 @@ export default function SessionsReview({
 	code,
 	workspace,
 }: {
-	code: () => string;
+	code: () => string | undefined;
 	workspace: string;
 }) {
 	const [review, setReview] = useState<SessionReview>();
@@ -25,7 +25,7 @@ export default function SessionsReview({
 
 	async function load() {
 		const access = code();
-		if (!access) {
+		if (access === undefined) {
 			setMessage("Enter your local access code first.");
 			return;
 		}
@@ -37,7 +37,7 @@ export default function SessionsReview({
 		try {
 			const result = await client.GET("/workspaces/{workspace}/sessions", {
 				params: { path: { workspace } },
-				headers: { Authorization: `Bearer ${access}` },
+				headers: access ? { Authorization: `Bearer ${access}` } : undefined,
 				signal: AbortSignal.any([
 					controller.signal,
 					AbortSignal.timeout(10000),

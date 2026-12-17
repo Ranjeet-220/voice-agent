@@ -74,7 +74,7 @@ export default function HoursEditor({
 	code,
 	workspace,
 }: {
-	code: () => string;
+	code: () => string | undefined;
 	workspace: string;
 }) {
 	const [saved, setSaved] = useState<BusinessHours>();
@@ -104,7 +104,7 @@ export default function HoursEditor({
 
 	async function run(action: "load" | "save") {
 		const access = code();
-		if (!access) {
+		if (access === undefined) {
 			setMessage("Enter your local access code first.");
 			return;
 		}
@@ -113,7 +113,7 @@ export default function HoursEditor({
 		current.current = controller;
 		const options = {
 			params: { path: { workspace } },
-			headers: { Authorization: `Bearer ${access}` },
+			headers: access ? { Authorization: `Bearer ${access}` } : undefined,
 			signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
 			cache: "no-store" as const,
 		};
