@@ -44,6 +44,17 @@ To remember your name on a personal clone, run **one** command for yourself. Thi
 
 Task numbers indicate order within each developer’s table. For example, D1 can run against a synthetic caller while R0 is pending. Ranjeet can develop browser controls against a mock worker. Keep individual acceptance checks intact.
 
+### SaaS pilot release handoff (`saas/pilot`)
+
+These are the next release checks. Both owners can start in parallel using mocks and synthetic records. Follow the [deployment guide](docs/deploy.md) and [runbook](docs/runbook.md). Keep the pilot invite-only; agree on the staging host and any costs before using hosted resources or live providers.
+
+| Owner | Next work | Done when |
+| --- | --- | --- |
+| Dhananjay | **D5/D7:** Prepare and run voice-worker interruption, reconnect and shutdown checks against local LiveKit/mock providers. Cover the Saturday-to-Sunday correction, delayed audio and final events. | Interrupted audio stays stopped, only the corrected reply plays, Reset starts a clean session and the worker emits one end event per call. Capture the worker-side evidence. |
+| Ranjeet | **R5/R7:** Rehearse the deployment and web/API flows independently against a mock worker. Prepare invite-only HTTPS staging using Compose and PostgreSQL; verify migrations, readiness, owner login, caller links, Reset, workspace isolation and test-call history. | Two synthetic workspaces stay isolated, each call gets one final record, Reset releases the mic, and test calls do not change live totals. Share the private staging URL through a private channel when ready; capture the browser/API evidence. |
+
+**Joint release check:** Once staging is ready, run D1/R1, D5/R5 and D7/R7 together with a real microphone (include a phone on mobile data). Use the two-workspace fixture below; confirm the spoken Sunday answers come from the correct workspace, old audio never returns after reconnect, and Stop/Reset cleanly release the session. Update your own evidence rows with the date, result and remaining gaps. Synthetic passes do not replace this run. Do not promote to `main` before the joint checks and peer review.
+
 ### Required integration checks
 
 When both sides are ready, test together and record the date, result and gaps in your own corresponding evidence cell. Prioritize an available joint check before more independent work. Each check must pass before declaring that integration complete. All three must pass before promotion to main.
